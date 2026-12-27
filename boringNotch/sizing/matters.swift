@@ -17,6 +17,28 @@ let openNotchSize: CGSize = .init(width: 640, height: 190)
 let windowSize: CGSize = .init(width: openNotchSize.width, height: openNotchSize.height + shadowPadding)
 let cornerRadiusInsets: (opened: (top: CGFloat, bottom: CGFloat), closed: (top: CGFloat, bottom: CGFloat)) = (opened: (top: 19, bottom: 24), closed: (top: 6, bottom: 14))
 
+func boringNotchWindowSize(
+    for edge: NotchDockEdge,
+    sideState: SideNotchDisplayState = .docked,
+    topIsOpen: Bool = false,
+    screen: NSScreen? = nil
+) -> CGSize {
+    edge.isVertical
+        ? LiquidDragConfig.sideWindowSize(for: sideState)
+        : LiquidDragConfig.topWindowSize(isOpen: topIsOpen, screen: screen)
+}
+
+func openNotchPanelSize(
+    for edge: NotchDockEdge,
+    currentView: NotchViews,
+    showCalendar: Bool,
+    showCamera: Bool,
+    screen: NSScreen? = nil
+) -> CGSize {
+    guard edge.isVertical else { return LiquidDragConfig.effectiveTopBigSize(screen: screen) }
+    return LiquidDragConfig.scaledPanelSize(for: currentView == .shelf ? .shelf : .open)
+}
+
 enum MusicPlayerImageSizes {
     static let cornerRadiusInset: (opened: CGFloat, closed: CGFloat) = (opened: 13.0, closed: 4.0)
     static let size = (opened: CGSize(width: 90, height: 90), closed: CGSize(width: 20, height: 20))

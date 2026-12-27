@@ -25,6 +25,8 @@ struct WheelPicker: View {
     @State private var haptics: Bool = false
     @State private var byClick: Bool = false
     let config: Config
+    var primaryText: Color = .white
+    var secondaryText: Color = Color(white: 0.65)
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -105,7 +107,7 @@ struct WheelPicker: View {
     private func dayText(date: String, isToday: Bool, isSelected: Bool) -> some View {
         Text(date)
             .font(.caption)
-            .foregroundColor(isSelected ? .white : Color(white: 0.65))
+            .foregroundColor(isSelected ? primaryText : secondaryText)
     }
 
     private func dateCircle(date: Date, isToday: Bool, isSelected: Bool) -> some View {
@@ -120,7 +122,7 @@ struct WheelPicker: View {
             Text("\(date.date)")
                 .font(.body)
                 .fontWeight(.medium)
-                .foregroundColor(isSelected ? .white : Color(white: isToday ? 0.9 : 0.65))
+                .foregroundColor(isToday ? .white : (isSelected ? primaryText : secondaryText))
         }
     }
 
@@ -182,33 +184,90 @@ struct CalendarView: View {
     @EnvironmentObject var vm: BoringViewModel
     @ObservedObject private var calendarManager = CalendarManager.shared
     @State private var selectedDate = Date()
+    @Default(.sideNotchColorPreset) private var colorPreset
+    @Default(.sideNotchCustomColorData) private var customColorData
+    @Default(.sideNotchOutlineEnabled) private var outlineEnabled
+    @State private var colorRevision: Int = 0
+    var compact: Bool = false
+    var height: CGFloat = 120
+
+    private var theme: SideNotchTheme {
+        _ = colorRevision
+        return SideNotchTheme.resolve(
+            preset: Defaults[.sideNotchColorPreset],
+            customData: Defaults[.sideNotchCustomColorData],
+            outlineEnabled: Defaults[.sideNotchOutlineEnabled]
+        )
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(alignment: .top, spacing: 8) {
-                VStack(alignment: .leading) {
+        VStack(spacing: compact ? 4 : 0) {
+            if compact {
+                HStack(spacing: 4) {
                     Text(selectedDate.formatted(.dateTime.month(.abbreviated)))
-                        .font(.title3)
+                        .font(.caption)
                         .fontWeight(.semibold)
-                        .foregroundColor(.white)
+                        .foregroundColor(theme.primaryText)
                     Text(selectedDate.formatted(.dateTime.year()))
-                        .font(.title3)
+                        .font(.caption)
                         .fontWeight(.light)
-                        .foregroundColor(Color(white: 0.65))
+                        .foregroundColor(theme.secondaryText)
+                    Spacer(minLength: 0)
                 }
 
                 ZStack(alignment: .top) {
-                    WheelPicker(selectedDate: $selectedDate, config: Config())
+                    WheelPicker(
+                        selectedDate: $selectedDate,
+                        config: Config(),
+                        primaryText: theme.primaryText,
+                        secondaryText: theme.secondaryText
+                    )
                     HStack(alignment: .top) {
                         LinearGradient(
-                            colors: [Color.black, .clear], startPoint: .leading, endPoint: .trailing
+                            colors: [theme.background, .clear], startPoint: .leading, endPoint: .trailing
                         )
-                        .frame(width: 20)
+                        .frame(width: 14)
                         Spacer()
                         LinearGradient(
-                            colors: [.clear, Color.black], startPoint: .leading, endPoint: .trailing
+                            colors: [.clear, theme.background], startPoint: .leading, endPoint: .trailing
                         )
-                        .frame(width: 20)
+                        .frame(width: 14)
+                    }
+                    .allowsHitTesting(false)
+                }
+                .frame(height: 50)
+            } else {
+                HStack(alignment: .top, spacing: 8) {
+                    VStack(alignment: .leading) {
+                        Text(selectedDate.formatted(.dateTime.month(.abbreviated)))
+                            .font(.title3)
+                            .fontWeight(.semibold)
+                            .foregroundColor(theme.primaryText)
+                        Text(selectedDate.formatted(.dateTime.year()))
+                            .font(.title3)
+                            .fontWeight(.light)
+                            .foregroundColor(theme.secondaryText)
+                    }
+
+                    ZStack(alignment: .top) {
+                        WheelPicker(
+                            selectedDate: $selectedDate,
+                            config: Config(),
+                            primaryText: theme.primaryText,
+                            secondaryText: theme.secondaryText
+                        )
+                        HStack(alignment: .top) {
+                            LinearGradient(
+                                colors: [theme.background, .clear], startPoint: .leading, endPoint: .trailing
+                            )
+                            .frame(width: 20)
+                            Spacer()
+                            LinearGradient(
+                                colors: [.clear, theme.background], startPoint: .leading, endPoint: .trailing
+                            )
+                            .frame(width: 20)
+                        }
+                        .allowsHitTesting(false)
                     }
                 }
             }
@@ -217,14 +276,35 @@ struct CalendarView: View {
                 events: calendarManager.events
             )
             if filteredEvents.isEmpty {
-                EmptyEventsView(selectedDate: selectedDate)
+                EmptyEventsView(
+                    selectedDate: selectedDate,
+                    primaryText: theme.primaryText,
+                    secondaryText: theme.secondaryText
+                )
                 Spacer(minLength: 0)
             } else {
-                EventListView(events: calendarManager.events)
+                EventListView(
+                    events: calendarManager.events,
+                    primaryText: theme.primaryText,
+                    secondaryText: theme.secondaryText,
+                    dividerColor: theme.dividerColor
+                )
             }
         }
         .listRowBackground(Color.clear)
-        .frame(height: 120)
+        .frame(height: height)
+        .onReceive(NotificationCenter.default.publisher(for: .sideNotchColorChanged)) { _ in
+            colorRevision += 1
+        }
+        .onChange(of: colorPreset) { _, _ in
+            colorRevision += 1
+        }
+        .onChange(of: customColorData) { _, _ in
+            colorRevision += 1
+        }
+        .onChange(of: outlineEnabled) { _, _ in
+            colorRevision += 1
+        }
         .onChange(of: selectedDate) {
             Task {
                 await calendarManager.updateCurrentDate(selectedDate)
@@ -247,18 +327,20 @@ struct CalendarView: View {
 
 struct EmptyEventsView: View {
     let selectedDate: Date
+    var primaryText: Color = .white
+    var secondaryText: Color = Color(white: 0.65)
     
     var body: some View {
         VStack {
             Image(systemName: "calendar.badge.checkmark")
                 .font(.title)
-                .foregroundColor(Color(white: 0.65))
+                .foregroundColor(secondaryText)
             Text(Calendar.current.isDateInToday(selectedDate) ? "No events today" : "No events")
                 .font(.subheadline)
-                .foregroundColor(.white)
+                .foregroundColor(primaryText)
             Text("Enjoy your free time!")
                 .font(.caption)
-                .foregroundColor(Color(white: 0.65))
+                .foregroundColor(secondaryText)
         }
     }
 }
@@ -267,6 +349,9 @@ struct EventListView: View {
     @Environment(\.openURL) private var openURL
     @ObservedObject private var calendarManager = CalendarManager.shared
     let events: [EventModel]
+    var primaryText: Color = .white
+    var secondaryText: Color = Color(white: 0.65)
+    var dividerColor: Color = .gray.opacity(0.2)
     @Default(.autoScrollToNextEvent) private var autoScrollToNextEvent
     @Default(.showFullEventTitles) private var showFullEventTitles
 
@@ -323,7 +408,7 @@ struct EventListView: View {
                     .padding(.leading, -5)
                     .buttonStyle(PlainButtonStyle())
                     .listRowSeparator(.automatic)
-                    .listRowSeparatorTint(.gray.opacity(0.2))
+                    .listRowSeparatorTint(dividerColor)
                     .listRowBackground(Color.clear)
                 }
             }
@@ -368,7 +453,7 @@ struct EventListView: View {
                     HStack {
                         Text(event.title)
                             .font(.callout)
-                            .foregroundColor(.white)
+                            .foregroundColor(primaryText)
                             .lineLimit(showFullEventTitles ? nil : 1)
                         Spacer(minLength: 0)
                         VStack(alignment: .trailing, spacing: 4) {
@@ -376,11 +461,11 @@ struct EventListView: View {
                                 Text("All-day")
                                     .font(.caption)
                                     .fontWeight(.medium)
-                                    .foregroundColor(.white)
+                                    .foregroundColor(primaryText)
                                     .lineLimit(1)
                             } else {
                                 Text(event.start, style: .time)
-                                    .foregroundColor(.white)
+                                    .foregroundColor(primaryText)
                                     .font(.caption)
                             }
                         }
@@ -406,13 +491,13 @@ struct EventListView: View {
                         Text(event.title)
                             .font(.callout)
                             .fontWeight(.medium)
-                            .foregroundColor(.white)
+                            .foregroundColor(primaryText)
                             .lineLimit(showFullEventTitles ? nil : 2)
 
                         if let location = event.location, !location.isEmpty {
                             Text(location)
                                 .font(.caption)
-                                .foregroundColor(Color(white: 0.65))
+                                .foregroundColor(secondaryText)
                                 .lineLimit(1)
                         }
                     }
@@ -422,13 +507,13 @@ struct EventListView: View {
                             Text("All-day")
                                 .font(.caption)
                                 .fontWeight(.medium)
-                                .foregroundColor(.white)
+                                .foregroundColor(primaryText)
                                 .lineLimit(1)
                         } else {
                             Text(event.start, style: .time)
-                                .foregroundColor(.white)
+                                .foregroundColor(primaryText)
                             Text(event.end, style: .time)
-                                .foregroundColor(Color(white: 0.65))
+                                .foregroundColor(secondaryText)
                         }
                     }
                     .font(.caption)

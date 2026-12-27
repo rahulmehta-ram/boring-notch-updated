@@ -65,8 +65,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var screenLockedObserver: Any?
     private var screenUnlockedObserver: Any?
     private var isScreenLocked: Bool = false
-    private var windowScreenDidChangeObserver: Any?
+    private var windowScreenDidChangeObservers: [ObjectIdentifier: NSObjectProtocol] = [:]
     private var dragDetectors: [String: DragDetector] = [:] // UUID -> DragDetector
+    private var outsideClickMonitor: Any?
+    private let liquidDragController = LiquidDragOverlayController()
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         return false
@@ -83,6 +85,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             screenUnlockedObserver = nil
         }
         MusicManager.shared.destroy()
+        liquidDragController.forceCancelAndRestore()
+        removeOutsideClickMonitor()
         cleanupDragDetectors()
         cleanupWindows()
         XPCHelperClient.shared.stopMonitoringAccessibilityAuthorization()
@@ -144,23 +148,28 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func removeScreenObserver(for window: NSWindow) {
+        let key = ObjectIdentifier(window)
+        if let obs = windowScreenDidChangeObservers.removeValue(forKey: key) {
+            NotificationCenter.default.removeObserver(obs)
+        }
+    }
+
     private func cleanupWindows(shouldInvert: Bool = false) {
         let shouldCleanupMulti = shouldInvert ? !Defaults[.showOnAllDisplays] : Defaults[.showOnAllDisplays]
         
         if shouldCleanupMulti {
             windows.values.forEach { window in
+                removeScreenObserver(for: window)
                 window.close()
                 NotchSpaceManager.shared.notchSpace.windows.remove(window)
             }
             windows.removeAll()
             viewModels.removeAll()
         } else if let window = window {
+            removeScreenObserver(for: window)
             window.close()
             NotchSpaceManager.shared.notchSpace.windows.remove(window)
-            if let obs = windowScreenDidChangeObserver {
-                NotificationCenter.default.removeObserver(obs)
-                windowScreenDidChangeObserver = nil
-            }
             self.window = nil
         }
     }
@@ -194,27 +203,30 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func setupDragDetectorForScreen(_ screen: NSScreen) {
         guard let uuid = screen.displayUUID else { return }
-        
-        let screenFrame = screen.frame
-        let notchHeight = openNotchSize.height
-        let notchWidth = openNotchSize.width
-        
-        // Create notch region at the top-center of the screen where an open notch would occupy
-        let notchRegion = CGRect(
-            x: screenFrame.midX - notchWidth / 2,
-            y: screenFrame.maxY - notchHeight,
-            width: notchWidth,
-            height: notchHeight
+
+        let edge = coordinator.dockEdge
+        let activeWindowSize = boringNotchWindowSize(for: edge, sideState: .docked, topIsOpen: false, screen: screen)
+        let activeNotchSize: CGSize = edge.isVertical
+            ? LiquidDragConfig.scaledPanelSize(for: .docked)
+            : LiquidDragConfig.effectiveTopSmallSize(screen: screen)
+
+        // Create notch region matching the persisted docked edge and offset
+        let notchRegion = NotchDockGeometry.visibleNotchRect(
+            edge: edge,
+            offset: coordinator.dockOffset,
+            windowSize: activeWindowSize,
+            notchSize: activeNotchSize,
+            on: screen
         )
-        
+
         let detector = DragDetector(notchRegion: notchRegion)
-        
+
         detector.onDragEntersNotchRegion = { [weak self] in
             Task { @MainActor in
                 self?.handleDragEntersNotchRegion(onScreen: screen)
             }
         }
-        
+
         dragDetectors[uuid] = detector
         detector.startMonitoring()
     }
@@ -232,7 +244,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func createBoringNotchWindow(for screen: NSScreen, with viewModel: BoringViewModel) -> NSWindow {
-        let rect = NSRect(x: 0, y: 0, width: windowSize.width, height: windowSize.height)
+        let initialSize = boringNotchWindowSize(for: coordinator.dockEdge)
+        let rect = NSRect(x: 0, y: 0, width: initialSize.width, height: initialSize.height)
         let styleMask: NSWindow.StyleMask = [.borderless, .nonactivatingPanel, .utilityWindow, .hudWindow]
         
         let window = BoringNotchSkyLightWindow(contentRect: rect, styleMask: styleMask, backing: .buffered, defer: false)
@@ -249,11 +262,43 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 .environmentObject(viewModel)
         )
 
+        window.onWindowDragBegan = { [weak self] draggedWindow, cursor in
+            self?.handleWindowDragBegan(draggedWindow, cursor: cursor, viewModel: viewModel)
+        }
+
+        window.onWindowDragMoved = { [weak self] _, cursor in
+            self?.liquidDragController.updateDrag(cursor: cursor)
+        }
+
+        window.onWindowDragEnded = { [weak self] draggedWindow, cursor in
+            self?.handleWindowDragEnded(draggedWindow, cursor: cursor)
+        }
+
+        window.shouldDirectDragAtPoint = { [weak viewModel] point, panel in
+            guard let viewModel = viewModel else { return false }
+            return viewModel.shouldDirectDragNotch(atWindowPoint: point, windowHeight: panel.frame.height)
+        }
+
+        window.onSidePointerDown = { [weak viewModel] in
+            viewModel?.isSidePointerDown = true
+        }
+
+        window.onSidePointerUpWithoutDrag = { [weak viewModel] in
+            viewModel?.isSidePointerDown = false
+        }
+
+        window.onSideClick = { [weak viewModel] in
+            guard let viewModel = viewModel else { return }
+            if viewModel.notchState == .closed {
+                viewModel.open()
+            }
+        }
+
         window.orderFrontRegardless()
         NotchSpaceManager.shared.notchSpace.windows.insert(window)
 
         // Observe when the window's screen changes so we can update drag detectors
-        windowScreenDidChangeObserver = NotificationCenter.default.addObserver(
+        let observer = NotificationCenter.default.addObserver(
             forName: NSWindow.didChangeScreenNotification,
             object: window,
             queue: .main) { [weak self] _ in
@@ -261,7 +306,132 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                     self?.setupDragDetectors()
                 }
         }
+        windowScreenDidChangeObservers[ObjectIdentifier(window)] = observer
         return window
+    }
+
+    @MainActor
+    private func handleWindowDragBegan(_ draggedWindow: NSWindow, cursor: CGPoint, viewModel: BoringViewModel) {
+        coordinator.isDraggingWindow = true
+
+        let edge = coordinator.dockEdge
+        let screen = draggedWindow.screen
+            ?? NSScreen.screen(withUUID: coordinator.selectedScreenUUID)
+            ?? NSScreen.main
+
+        let startRect: NSRect
+        if let screen = screen {
+            let visibleSize: CGSize
+            if edge.isVertical {
+                visibleSize = viewModel.notchState == .open
+                    ? viewModel.currentOpenNotchSize
+                    : LiquidDragConfig.scaledPanelSize(for: viewModel.sideDisplayState)
+            } else {
+                visibleSize = viewModel.notchState == .open
+                    ? LiquidDragConfig.effectiveTopBigSize(screen: screen)
+                    : LiquidDragConfig.effectiveTopSmallSize(screen: screen)
+            }
+            startRect = NotchDockGeometry.visibleNotchRect(
+                edge: edge,
+                offset: coordinator.dockOffset,
+                windowSize: boringNotchWindowSize(
+                    for: edge,
+                    sideState: viewModel.sideDisplayState,
+                    topIsOpen: viewModel.notchState == .open,
+                    screen: screen
+                ),
+                notchSize: visibleSize,
+                on: screen
+            )
+        } else {
+            startRect = draggedWindow.frame
+        }
+
+        let hasActiveMusic = MusicManager.shared.isPlaying || !MusicManager.shared.isPlayerIdle
+
+        liquidDragController.beginDrag(
+            dockedWindow: draggedWindow,
+            startNotchScreenRect: startRect,
+            initialEdge: edge,
+            initialCursor: cursor,
+            hasActiveMusic: hasActiveMusic,
+            onCommitRelease: { [weak self] targetScreen, targetEdge, targetOffset, _ in
+                guard let self = self else { return }
+
+                if !Defaults[.showOnAllDisplays],
+                   let screenUUID = targetScreen.displayUUID,
+                   screenUUID != self.coordinator.selectedScreenUUID {
+                    self.coordinator.preferredScreenUUID = screenUUID
+                    self.coordinator.selectedScreenUUID = screenUUID
+                    self.vm.screenUUID = screenUUID
+                    self.vm.notchSize = getClosedNotchSize(screenUUID: screenUUID)
+                }
+
+                self.coordinator.setDockPosition(edge: targetEdge, offset: targetOffset, notify: false)
+
+                let targetWindowSize = boringNotchWindowSize(for: targetEdge)
+                if Defaults[.showOnAllDisplays] {
+                    for (uuid, otherWindow) in self.windows {
+                        guard let otherScreen = NSScreen.screen(withUUID: uuid) else { continue }
+                        self.viewModels[uuid]?.refreshOpenNotchSizeIfNeeded()
+                        let otherFrame = NotchDockGeometry.frame(
+                            for: targetEdge,
+                            offset: targetOffset,
+                            windowSize: targetWindowSize,
+                            on: otherScreen
+                        )
+                        otherWindow.setFrame(otherFrame, display: true)
+                    }
+                } else {
+                    self.vm.refreshOpenNotchSizeIfNeeded()
+                    let targetFrame = NotchDockGeometry.frame(
+                        for: targetEdge,
+                        offset: targetOffset,
+                        windowSize: targetWindowSize,
+                        on: targetScreen
+                    )
+                    draggedWindow.setFrame(targetFrame, display: true)
+                }
+
+                self.coordinator.isDraggingWindow = false
+                self.vm.isSidePointerDown = false
+                self.viewModels.values.forEach { $0.isSidePointerDown = false }
+                self.setupDragDetectors()
+            },
+            onRestoreDockedWindow: { [weak self] _ in
+                self?.coordinator.isDraggingWindow = false
+                self?.vm.isSidePointerDown = false
+                self?.viewModels.values.forEach { $0.isSidePointerDown = false }
+                self?.adjustWindowPosition()
+                self?.setupDragDetectors()
+            }
+        )
+    }
+
+    @MainActor
+    private func handleWindowDragEnded(_ draggedWindow: NSWindow, cursor: CGPoint) {
+        liquidDragController.endDrag(cursor: cursor) { [weak self] screen, orbCenter in
+            let currentEdge = self?.coordinator.dockEdge ?? .top
+            let probeSize = boringNotchWindowSize(for: currentEdge)
+            let probeFrame = NSRect(
+                x: orbCenter.x - probeSize.width / 2,
+                y: orbCenter.y - probeSize.height / 2,
+                width: probeSize.width,
+                height: probeSize.height
+            )
+            let snap = NotchDockGeometry.nearestSnapTarget(for: probeFrame, on: screen)
+            let targetNotchSize: CGSize = snap.edge.isVertical
+                ? LiquidDragConfig.scaledPanelSize(for: .docked)
+                : LiquidDragConfig.effectiveTopSmallSize(screen: screen)
+            let targetRect = NotchDockGeometry.visibleNotchRect(
+                edge: snap.edge,
+                offset: snap.offset,
+                windowSize: snap.frame.size,
+                notchSize: targetNotchSize,
+                on: screen
+            )
+            return (snap.edge, snap.offset, targetRect)
+        }
     }
 
     @MainActor
@@ -270,13 +440,85 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             window.alphaValue = 0
         }
 
-        let screenFrame = screen.frame
-        window.setFrameOrigin(
-            NSPoint(
-                x: screenFrame.origin.x + (screenFrame.width / 2) - window.frame.width / 2,
-                y: screenFrame.origin.y + screenFrame.height - window.frame.height
-            ))
+        let viewModel = viewModelForWindow(window)
+        let targetWindowSize = boringNotchWindowSize(
+            for: coordinator.dockEdge,
+            sideState: viewModel.sideDisplayState,
+            topIsOpen: viewModel.notchState == .open,
+            screen: screen
+        )
+        let targetFrame = NotchDockGeometry.frame(
+            for: coordinator.dockEdge,
+            offset: coordinator.dockOffset,
+            windowSize: targetWindowSize,
+            on: screen
+        )
+        let frameChanged = abs(window.frame.origin.x - targetFrame.origin.x) > 0.5
+            || abs(window.frame.origin.y - targetFrame.origin.y) > 0.5
+            || abs(window.frame.size.width - targetFrame.size.width) > 0.5
+            || abs(window.frame.size.height - targetFrame.size.height) > 0.5
+        if frameChanged {
+            window.setFrame(targetFrame, display: true)
+        }
         window.alphaValue = 1
+    }
+
+    @MainActor
+    private func viewModelForWindow(_ window: NSWindow) -> BoringViewModel {
+        if Defaults[.showOnAllDisplays],
+           let uuid = windows.first(where: { $0.value === window })?.key,
+           let model = viewModels[uuid] {
+            return model
+        }
+        return vm
+    }
+
+    @MainActor
+    private func updateOutsideClickMonitor() {
+        let anySideOpen = coordinator.isVertical && (
+            Defaults[.showOnAllDisplays]
+                ? viewModels.values.contains { $0.sideDisplayState == .open || $0.sideDisplayState == .shelf }
+                : (vm.sideDisplayState == .open || vm.sideDisplayState == .shelf)
+        )
+
+        if anySideOpen {
+            guard outsideClickMonitor == nil else { return }
+            outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self = self else { return }
+                    let loc = NSEvent.mouseLocation
+                    if Defaults[.showOnAllDisplays] {
+                        for (uuid, win) in self.windows {
+                            guard let model = self.viewModels[uuid],
+                                  model.sideDisplayState == .open || model.sideDisplayState == .shelf,
+                                  !model.isScrubbingSideProgress,
+                                  !model.anyDropZoneTargeting,
+                                  !SharingStateManager.shared.preventNotchClose else { continue }
+                            if !win.frame.contains(loc) {
+                                model.close()
+                            }
+                        }
+                    } else if let win = self.window,
+                              self.vm.sideDisplayState == .open || self.vm.sideDisplayState == .shelf,
+                              !self.vm.isScrubbingSideProgress,
+                              !self.vm.anyDropZoneTargeting,
+                              !SharingStateManager.shared.preventNotchClose {
+                        if !win.frame.contains(loc) {
+                            self.vm.close()
+                        }
+                    }
+                }
+            }
+        } else {
+            removeOutsideClickMonitor()
+        }
+    }
+
+    private func removeOutsideClickMonitor() {
+        if let monitor = outsideClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            outsideClickMonitor = nil
+        }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -331,6 +573,45 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         ) { [weak self] _ in
             Task { @MainActor in
                 self?.setupDragDetectors()
+            }
+        }
+
+        NotificationCenter.default.addObserver(
+            forName: Notification.Name.notchDockPositionChanged, object: nil, queue: nil
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.vm.refreshOpenNotchSizeIfNeeded()
+                self?.viewModels.values.forEach { $0.refreshOpenNotchSizeIfNeeded() }
+                self?.adjustWindowPosition()
+                self?.updateOutsideClickMonitor()
+                self?.setupDragDetectors()
+            }
+        }
+
+        NotificationCenter.default.addObserver(
+            forName: Notification.Name.sideNotchStateChanged, object: nil, queue: nil
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self = self, self.coordinator.isVertical else { return }
+                // Never resize the window while the user is holding mouse-down or dragging.
+                guard !self.coordinator.isDraggingWindow,
+                      !self.vm.isSidePointerDown,
+                      !self.viewModels.values.contains(where: { $0.isSidePointerDown }) else { return }
+                self.adjustWindowPosition(changeAlpha: false, syncClosedState: false)
+                self.updateOutsideClickMonitor()
+            }
+        }
+
+        NotificationCenter.default.addObserver(
+            forName: Notification.Name.topNotchStateChanged, object: nil, queue: nil
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self = self, !self.coordinator.isVertical else { return }
+                guard !self.coordinator.isDraggingWindow,
+                      !self.vm.isSidePointerDown,
+                      !self.viewModels.values.contains(where: { $0.isSidePointerDown }) else { return }
+                self.adjustWindowPosition(changeAlpha: false, syncClosedState: false)
+                self.setupDragDetectors()
             }
         }
 
@@ -467,6 +748,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         if screensChanged {
             DispatchQueue.main.async { [weak self] in
+                self?.liquidDragController.forceCancelAndRestore()
                 self?.cleanupWindows()
                 self?.adjustWindowPosition()
                 self?.setupDragDetectors()
@@ -475,12 +757,26 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func adjustWindowPosition(changeAlpha: Bool = false) {
+        adjustWindowPosition(changeAlpha: changeAlpha, syncClosedState: true)
+    }
+
+    @MainActor
+    func adjustWindowPosition(changeAlpha: Bool = false, syncClosedState: Bool) {
         if Defaults[.showOnAllDisplays] {
+            // Ensure no leftover single-display window stays visible alongside per-display windows.
+            if let strayWindow = self.window {
+                removeScreenObserver(for: strayWindow)
+                strayWindow.close()
+                NotchSpaceManager.shared.notchSpace.windows.remove(strayWindow)
+                self.window = nil
+            }
+
             let currentScreenUUIDs = Set(NSScreen.screens.compactMap { $0.displayUUID })
 
             // Remove windows for screens that no longer exist
             for uuid in windows.keys where !currentScreenUUIDs.contains(uuid) {
                 if let window = windows[uuid] {
+                    removeScreenObserver(for: window)
                     window.close()
                     NotchSpaceManager.shared.notchSpace.windows.remove(window)
                     windows.removeValue(forKey: uuid)
@@ -503,12 +799,24 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 if let window = windows[uuid], let viewModel = viewModels[uuid] {
                     positionWindow(window, on: screen, changeAlpha: changeAlpha)
 
-                    if viewModel.notchState == .closed {
+                    // Never reset side hover states (.touch / .peek) back to .docked when repositioning.
+                    if syncClosedState && viewModel.notchState == .closed && (!coordinator.isVertical || viewModel.sideDisplayState == .docked) {
                         viewModel.close()
                     }
                 }
             }
         } else {
+            // Ensure no leftover multi-display windows stay visible alongside the single-display window.
+            if !windows.isEmpty {
+                windows.values.forEach { staleWindow in
+                    removeScreenObserver(for: staleWindow)
+                    staleWindow.close()
+                    NotchSpaceManager.shared.notchSpace.windows.remove(staleWindow)
+                }
+                windows.removeAll()
+                viewModels.removeAll()
+            }
+
             let selectedScreen: NSScreen
 
             if let preferredScreen = NSScreen.screen(withUUID: coordinator.preferredScreenUUID ?? "") {
@@ -526,7 +834,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
 
             vm.screenUUID = selectedScreen.displayUUID
-            vm.notchSize = getClosedNotchSize(screenUUID: selectedScreen.displayUUID)
+            let newClosedSize = getClosedNotchSize(screenUUID: selectedScreen.displayUUID)
+            if vm.notchState == .closed && vm.notchSize != newClosedSize {
+                vm.notchSize = newClosedSize
+            }
 
             if window == nil {
                 window = createBoringNotchWindow(for: selectedScreen, with: vm)
@@ -535,7 +846,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             if let window = window {
                 positionWindow(window, on: selectedScreen, changeAlpha: changeAlpha)
 
-                if vm.notchState == .closed {
+                // Never reset side hover states (.touch / .peek) back to .docked when repositioning.
+                if syncClosedState && vm.notchState == .closed && (!coordinator.isVertical || vm.sideDisplayState == .docked) {
                     vm.close()
                 }
             }
@@ -603,6 +915,10 @@ extension Notification.Name {
     static let showOnAllDisplaysChanged = Notification.Name("showOnAllDisplaysChanged")
     static let automaticallySwitchDisplayChanged = Notification.Name("automaticallySwitchDisplayChanged")
     static let expandedDragDetectionChanged = Notification.Name("expandedDragDetectionChanged")
+    static let notchDockPositionChanged = Notification.Name("notchDockPositionChanged")
+    static let sideNotchStateChanged = Notification.Name("sideNotchStateChanged")
+    static let topNotchStateChanged = Notification.Name("topNotchStateChanged")
+    static let sideNotchColorChanged = Notification.Name("sideNotchColorChanged")
 }
 
 extension CGRect: @retroactive Hashable {

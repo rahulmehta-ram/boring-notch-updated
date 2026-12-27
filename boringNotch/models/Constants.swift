@@ -36,6 +36,53 @@ enum HideNotchOption: String, Defaults.Serializable {
     case never
 }
 
+enum NotchColorPreset: String, CaseIterable, Identifiable, Codable, Sendable, Defaults.Serializable {
+    case black
+    case graphite
+    case silver
+    case blue
+    case purple
+    case custom
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .black: return "Black"
+        case .graphite: return "Graphite"
+        case .silver: return "Silver"
+        case .blue: return "Blue"
+        case .purple: return "Purple"
+        case .custom: return "Custom"
+        }
+    }
+
+    var nsColor: NSColor {
+        switch self {
+        case .black:
+            return NSColor(srgbRed: 0.03, green: 0.03, blue: 0.035, alpha: 1.0)
+        case .graphite:
+            return NSColor(srgbRed: 0.13, green: 0.135, blue: 0.15, alpha: 1.0)
+        case .silver:
+            return NSColor(srgbRed: 0.92, green: 0.93, blue: 0.945, alpha: 1.0)
+        case .blue:
+            return NSColor(srgbRed: 0.13, green: 0.21, blue: 0.31, alpha: 1.0)
+        case .purple:
+            return NSColor(srgbRed: 0.24, green: 0.14, blue: 0.35, alpha: 1.0)
+        case .custom:
+            if let data = Defaults[.sideNotchCustomColorData],
+               let color = try? NSKeyedUnarchiver.unarchivedObject(ofClass: NSColor.self, from: data) {
+                return color
+            }
+            return NSColor(srgbRed: 0.13, green: 0.135, blue: 0.15, alpha: 1.0)
+        }
+    }
+
+    var swiftUIColor: Color {
+        Color(nsColor: nsColor)
+    }
+}
+
 // Define notification names at file scope
 extension Notification.Name {
     static let mediaControllerChanged = Notification.Name("mediaControllerChanged")
@@ -103,6 +150,21 @@ extension Defaults.Keys {
     static let lightingEffect = Key<Bool>("lightingEffect", default: true)
     static let enableShadow = Key<Bool>("enableShadow", default: true)
     static let cornerRadiusScaling = Key<Bool>("cornerRadiusScaling", default: true)
+    static let sideNotchColorPreset = Key<NotchColorPreset>("sideNotchColorPreset", default: .graphite)
+    static let sideNotchCustomColorData = Key<Data?>("sideNotchCustomColorData", default: nil)
+    static let sideNotchOutlineEnabled = Key<Bool>("sideNotchOutlineEnabled", default: true)
+    static let topSmallScale = Key<Double>("topSmallScale", default: 1.0)
+    static let topBigScale = Key<Double>("topBigScale", default: 1.0)
+    static let sideSmallScale = Key<Double>("sideSmallScale", default: 1.0)
+    static let sideBigScale = Key<Double>("sideBigScale", default: 1.0)
+    static let topSmallWidthScale = Key<Double>("topSmallWidthScale", default: 1.0)
+    static let topSmallHeightScale = Key<Double>("topSmallHeightScale", default: 1.0)
+    static let topBigWidthScale = Key<Double>("topBigWidthScale", default: 1.0)
+    static let topBigHeightScale = Key<Double>("topBigHeightScale", default: 1.0)
+    static let sideSmallWidthScale = Key<Double>("sideSmallWidthScale", default: 1.0)
+    static let sideSmallHeightScale = Key<Double>("sideSmallHeightScale", default: 1.0)
+    static let sideBigWidthScale = Key<Double>("sideBigWidthScale", default: 1.0)
+    static let sideBigHeightScale = Key<Double>("sideBigHeightScale", default: 1.0)
 
     static let showNotHumanFace = Key<Bool>("showNotHumanFace", default: false)
     static let tileShowLabels = Key<Bool>("tileShowLabels", default: false)

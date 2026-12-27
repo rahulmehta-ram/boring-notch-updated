@@ -28,12 +28,30 @@ struct BoringHeader: View {
             .zIndex(2)
 
             if vm.notchState == .open {
-                Rectangle()
-                    .fill(NSScreen.screen(withUUID: coordinator.selectedScreenUUID)?.safeAreaInsets.top ?? 0 > 0 ? .black : .clear)
-                    .frame(width: vm.closedNotchSize.width)
-                    .mask {
-                        NotchShape()
+                ZStack {
+                    if !coordinator.isVertical {
+                        Rectangle()
+                            .fill(
+                                (NSScreen.screen(withUUID: coordinator.selectedScreenUUID)?.safeAreaInsets.top ?? 0) > 0
+                                ? .black : .clear
+                            )
+                            .mask {
+                                NotchShape(edge: coordinator.dockEdge)
+                            }
                     }
+
+                    ZStack {
+                        Color.clear
+                        Capsule()
+                            .fill(.white.opacity(0.28))
+                            .frame(width: 36, height: 4)
+                    }
+                    .frame(width: coordinator.isVertical ? 52 : 64, height: 22)
+                    .contentShape(Rectangle())
+                    .overlay(NotchWindowDragHandle())
+                    .help("Drag to move notch to top, left, or right edge (or Option-drag anywhere)")
+                }
+                .frame(width: coordinator.isVertical ? 56 : vm.closedNotchSize.width)
             }
 
             HStack(spacing: 4) {

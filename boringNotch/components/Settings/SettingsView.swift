@@ -583,6 +583,12 @@ struct HUD: View {
         .onDisappear {
             XPCHelperClient.shared.stopMonitoringAccessibilityAuthorization()
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task {
+                accessibilityAuthorized = await XPCHelperClient.shared.isAccessibilityAuthorized()
+            }
+            XPCHelperClient.shared.startMonitoringAccessibilityAuthorization()
+        }
         .onReceive(NotificationCenter.default.publisher(for: .accessibilityAuthorizationChanged)) { notification in
             if let granted = notification.userInfo?["granted"] as? Bool {
                 accessibilityAuthorized = granted
@@ -1164,6 +1170,9 @@ struct Appearance: View {
     @Default(.useMusicVisualizer) var useMusicVisualizer
     @Default(.customVisualizers) var customVisualizers
     @Default(.selectedVisualizer) var selectedVisualizer
+    @Default(.sideNotchColorPreset) var sideNotchColorPreset
+    @Default(.sideNotchCustomColorData) var sideNotchCustomColorData
+    @Default(.sideNotchOutlineEnabled) var sideNotchOutlineEnabled
 
     let icons: [String] = ["logo2"]
     @State private var selectedIcon: String = "logo2"
@@ -1174,6 +1183,18 @@ struct Appearance: View {
     @State private var speed: CGFloat = 1.0
     var body: some View {
         Form {
+            Section {
+                sideNotchColorCard
+            } header: {
+                Text("Notch Style & Color")
+            }
+
+            Section {
+                notchSizeCard
+            } header: {
+                Text("Size Configuration")
+            }
+
             Section {
                 Toggle("Always show tabs", isOn: $coordinator.alwaysShowTabs)
                 Defaults.Toggle(key: .settingsIconInNotch) {
@@ -1398,6 +1419,83 @@ struct Appearance: View {
         }
         .accentColor(.effectiveAccent)
         .navigationTitle("Appearance")
+    }
+
+    @Default(.topSmallWidthScale) var topSmallWidthScale
+    @Default(.topSmallHeightScale) var topSmallHeightScale
+    @Default(.topBigWidthScale) var topBigWidthScale
+    @Default(.topBigHeightScale) var topBigHeightScale
+    @Default(.sideSmallWidthScale) var sideSmallWidthScale
+    @Default(.sideSmallHeightScale) var sideSmallHeightScale
+    @Default(.sideBigWidthScale) var sideBigWidthScale
+    @Default(.sideBigHeightScale) var sideBigHeightScale
+
+    private var sideNotchColorCard: some View {
+        NotchColorCardView(
+            selectedPreset: $sideNotchColorPreset,
+            customColorData: $sideNotchCustomColorData,
+            outlineEnabled: $sideNotchOutlineEnabled
+        )
+    }
+
+    private var notchSizeCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            sizeGroup(title: "Top small", width: $topSmallWidthScale, height: $topSmallHeightScale)
+            Divider().opacity(0.6)
+            sizeGroup(title: "Top big", width: $topBigWidthScale, height: $topBigHeightScale)
+            Divider().opacity(0.6)
+            sizeGroup(title: "Side small", width: $sideSmallWidthScale, height: $sideSmallHeightScale)
+            Divider().opacity(0.6)
+            sizeGroup(title: "Side big", width: $sideBigWidthScale, height: $sideBigHeightScale)
+
+            HStack {
+                Spacer()
+                Button("Reset") {
+                    topSmallWidthScale = 1.0
+                    topSmallHeightScale = 1.0
+                    topBigWidthScale = 1.0
+                    topBigHeightScale = 1.0
+                    sideSmallWidthScale = 1.0
+                    sideSmallHeightScale = 1.0
+                    sideBigWidthScale = 1.0
+                    sideBigHeightScale = 1.0
+                    NotificationCenter.default.post(name: .notchHeightChanged, object: nil)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+            .padding(.top, 2)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func sizeGroup(title: String, width: Binding<Double>, height: Binding<Double>) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(.primary)
+            sizeSliderRow(title: "Width", value: width)
+            sizeSliderRow(title: "Height", value: height)
+        }
+    }
+
+    private func sizeSliderRow(title: String, value: Binding<Double>) -> some View {
+        HStack(spacing: 12) {
+            Text(title)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .frame(width: 56, alignment: .leading)
+
+            Slider(value: value, in: LiquidDragConfig.minScale...LiquidDragConfig.maxScale, step: 0.01)
+                .onChange(of: value.wrappedValue) { _, _ in
+                    NotificationCenter.default.post(name: .notchHeightChanged, object: nil)
+                }
+
+            Text("\(Int(round(value.wrappedValue * 100)))%")
+                .font(.system(size: 12, weight: .medium).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(width: 44, alignment: .trailing)
+        }
     }
 
     func checkVideoInput() -> Bool {
@@ -1790,6 +1888,548 @@ func warningBadge(_ text: String, _ description: String) -> some View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
+        }
+    }
+}
+
+// MARK: - Inline Notch Color Card (Matching Settings Reference)
+
+private struct NotchColorCardView: View {
+    @Binding var selectedPreset: NotchColorPreset
+    @Binding var customColorData: Data?
+    @Binding var outlineEnabled: Bool
+
+    @State private var hue: Double = 0.48
+    @State private var saturation: Double = 0.58
+    @State private var brightness: Double = 0.44
+    @State private var hexInput: String = "#2E6F6A"
+    @FocusState private var isHexFocused: Bool
+
+    private let namedPresets: [NotchColorPreset] = [.black, .graphite, .silver, .blue, .purple]
+
+    private var currentCustomNSColor: NSColor {
+        NSColor(hue: hue, saturation: saturation, brightness: brightness, alpha: 1.0)
+            .usingColorSpace(.sRGB) ?? NSColor(srgbRed: 0.18, green: 0.44, blue: 0.42, alpha: 1.0)
+    }
+
+    private var currentCustomColor: Color {
+        Color(nsColor: currentCustomNSColor)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            // Row 1: "Notch color" + 6 labeled round swatches
+            HStack(alignment: .top, spacing: 12) {
+                Text("Notch color")
+                    .font(.body)
+                    .padding(.top, 6)
+
+                Spacer()
+
+                HStack(alignment: .top, spacing: 10) {
+                    ForEach(namedPresets) { preset in
+                        swatchButton(
+                            label: preset.displayName,
+                            fill: preset.swiftUIColor,
+                            isSelected: selectedPreset == preset,
+                            isLight: preset == .silver,
+                            isRainbow: false
+                        ) {
+                            selectedPreset = preset
+                        }
+                    }
+
+                    swatchButton(
+                        label: "Custom",
+                        fill: currentCustomColor,
+                        isSelected: selectedPreset == .custom,
+                        isLight: SideNotchTheme.resolve(preset: .custom, customData: customColorData, outlineEnabled: true).isLightBackground,
+                        isRainbow: true
+                    ) {
+                        selectedPreset = .custom
+                        persistCustomColor(currentCustomNSColor)
+                    }
+                }
+            }
+
+            // Inline custom color picker (shown directly inside the card, NO popup window & NO live preview)
+            if selectedPreset == .custom {
+                Divider()
+                    .opacity(0.6)
+
+                VStack(alignment: .leading, spacing: 12) {
+                    saturationBrightnessSquare
+                    hueSlider
+                    hexAndEyedropperRow
+                    presetsPaletteRow
+                }
+            }
+
+            Divider()
+                .opacity(0.6)
+
+            // Bottom row: Outline switch + Reset button
+            HStack {
+                HStack(spacing: 10) {
+                    Text("Outline")
+                    Toggle("", isOn: $outlineEnabled)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
+
+                Spacer()
+
+                Button("Reset") {
+                    selectedPreset = .graphite
+                    outlineEnabled = true
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+        }
+        .padding(.vertical, 4)
+        .onAppear {
+            loadInitialCustomHSB()
+        }
+    }
+
+    private func swatchButton(
+        label: String,
+        fill: Color,
+        isSelected: Bool,
+        isLight: Bool,
+        isRainbow: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(spacing: 5) {
+                ZStack {
+                    if isRainbow {
+                        Circle()
+                            .fill(
+                                AngularGradient(
+                                    gradient: Gradient(colors: [.red, .orange, .yellow, .green, .cyan, .blue, .purple, .pink, .red]),
+                                    center: .center
+                                )
+                            )
+                            .frame(width: 24, height: 24)
+                            .overlay {
+                                Circle()
+                                    .fill(isSelected ? fill : Color(nsColor: .controlBackgroundColor))
+                                    .frame(width: 15, height: 15)
+                            }
+                            .overlay {
+                                if isSelected {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 8.5, weight: .bold))
+                                        .foregroundStyle(isLight ? Color.black.opacity(0.85) : Color.white)
+                                }
+                            }
+                    } else {
+                        Circle()
+                            .fill(fill)
+                            .frame(width: 24, height: 24)
+                            .overlay {
+                                Circle()
+                                    .stroke(Color.primary.opacity(0.22), lineWidth: 1)
+                            }
+                            .overlay {
+                                if isSelected {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 9.5, weight: .bold))
+                                        .foregroundStyle(isLight ? Color.black.opacity(0.85) : Color.white)
+                                }
+                            }
+                    }
+
+                    if isSelected {
+                        Circle()
+                            .stroke(Color.accentColor, lineWidth: 2)
+                            .frame(width: 30, height: 30)
+                    }
+                }
+                .frame(width: 30, height: 30)
+
+                Text(label)
+                    .font(.system(size: 10.5, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(isSelected ? .primary : .secondary)
+                    .lineLimit(1)
+            }
+            .frame(minWidth: 42)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(label)
+    }
+
+    private var saturationBrightnessSquare: some View {
+        NativeSBSquarePicker(
+            hue: hue,
+            saturation: saturation,
+            brightness: brightness
+        ) { newSat, newBri in
+            saturation = newSat
+            brightness = newBri
+            applyAndPersistCustomHSB()
+        }
+        .frame(height: 150)
+    }
+
+    private var hueSlider: some View {
+        NativeHueSlider(hue: hue) { newHue in
+            hue = newHue
+            applyAndPersistCustomHSB()
+        }
+        .frame(height: 18)
+    }
+
+    private var hexAndEyedropperRow: some View {
+        HStack(spacing: 10) {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(currentCustomColor)
+                .frame(width: 26, height: 24)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .stroke(Color.primary.opacity(0.22), lineWidth: 1)
+                }
+
+            TextField("", text: $hexInput, prompt: Text("#2E6F6A"))
+                .labelsHidden()
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 12, design: .monospaced))
+                .focused($isHexFocused)
+                .onSubmit {
+                    applyHexString(hexInput)
+                }
+                .onChange(of: hexInput) { _, newValue in
+                    let cleaned = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let hexDigits = cleaned.hasPrefix("#") ? String(cleaned.dropFirst()) : cleaned
+                    if hexDigits.count == 6 && hexDigits.allSatisfy(\.isHexDigit) {
+                        applyHexString(cleaned, updateTextField: false)
+                    }
+                }
+
+            Button {
+                sampleScreenColor()
+            } label: {
+                Image(systemName: "eyedropper")
+                    .font(.system(size: 12, weight: .medium))
+                    .frame(width: 28, height: 24)
+            }
+            .buttonStyle(.bordered)
+            .help("Sample color from screen")
+        }
+    }
+
+    private var presetsPaletteRow: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Presets")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+
+            HStack(spacing: 8) {
+                ForEach(LiquidDragConfig.customColorPickerPresetHexes, id: \.self) { hex in
+                    let color = colorFromHex(hex) ?? NSColor.gray
+                    let isActive = hex.uppercased() == currentHexString().uppercased()
+
+                    Button {
+                        applyNSColor(color)
+                    } label: {
+                        ZStack {
+                            Circle()
+                                .fill(Color(nsColor: color))
+                                .frame(width: 18, height: 18)
+                                .overlay {
+                                    Circle().stroke(Color.primary.opacity(0.18), lineWidth: 1)
+                                }
+
+                            if isActive {
+                                Circle()
+                                    .stroke(Color.primary.opacity(0.75), lineWidth: 1.5)
+                                    .frame(width: 24, height: 24)
+                            }
+                        }
+                        .frame(width: 24, height: 24)
+                    }
+                    .buttonStyle(.plain)
+                    .help(hex)
+                }
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    // MARK: - Helpers (Single Source of Truth in sRGB)
+
+    private func loadInitialCustomHSB() {
+        let initial: NSColor
+        if let data = customColorData,
+           let decoded = try? NSKeyedUnarchiver.unarchivedObject(ofClass: NSColor.self, from: data) {
+            initial = decoded
+        } else {
+            initial = colorFromHex("#2E6F6A") ?? NSColor(srgbRed: 0.18, green: 0.44, blue: 0.42, alpha: 1.0)
+        }
+        let srgb = initial.usingColorSpace(.sRGB) ?? initial
+        if srgb.saturationComponent > 0.02 && srgb.brightnessComponent > 0.02 {
+            hue = Double(srgb.hueComponent)
+        }
+        saturation = Double(srgb.saturationComponent)
+        brightness = Double(srgb.brightnessComponent)
+        hexInput = hexString(from: srgb)
+    }
+
+    private func applyAndPersistCustomHSB() {
+        let color = NSColor(hue: hue, saturation: saturation, brightness: brightness, alpha: 1.0)
+            .usingColorSpace(.sRGB)
+            ?? NSColor(srgbRed: 0.18, green: 0.44, blue: 0.42, alpha: 1.0)
+        if !isHexFocused {
+            hexInput = hexString(from: color)
+        }
+        selectedPreset = .custom
+        Defaults[.sideNotchColorPreset] = .custom
+        persistCustomColor(color)
+    }
+
+    private func applyNSColor(_ color: NSColor) {
+        let srgb = color.usingColorSpace(.sRGB) ?? color
+        // Never reset hue when selecting near-black, near-white, or grey.
+        if srgb.saturationComponent > 0.02 && srgb.brightnessComponent > 0.02 {
+            hue = Double(srgb.hueComponent)
+        }
+        saturation = Double(srgb.saturationComponent)
+        brightness = Double(srgb.brightnessComponent)
+        hexInput = hexString(from: srgb)
+        selectedPreset = .custom
+        Defaults[.sideNotchColorPreset] = .custom
+        persistCustomColor(srgb)
+    }
+
+    private func persistCustomColor(_ color: NSColor) {
+        let srgb = color.usingColorSpace(.sRGB) ?? color
+        if let data = try? NSKeyedArchiver.archivedData(withRootObject: srgb, requiringSecureCoding: true) {
+            customColorData = data
+            Defaults[.sideNotchCustomColorData] = data
+            NotificationCenter.default.post(name: .sideNotchColorChanged, object: nil)
+        }
+    }
+
+    private func applyHexString(_ raw: String, updateTextField: Bool = true) {
+        guard let color = colorFromHex(raw) else { return }
+        let srgb = color.usingColorSpace(.sRGB) ?? color
+        // Never reset hue for black, white, or grey hex values.
+        if srgb.saturationComponent > 0.02 && srgb.brightnessComponent > 0.02 {
+            hue = Double(srgb.hueComponent)
+        }
+        saturation = Double(srgb.saturationComponent)
+        brightness = Double(srgb.brightnessComponent)
+        if updateTextField {
+            hexInput = hexString(from: srgb)
+        }
+        selectedPreset = .custom
+        Defaults[.sideNotchColorPreset] = .custom
+        persistCustomColor(srgb)
+    }
+
+    private func sampleScreenColor() {
+        NSColorSampler().show { sampled in
+            guard let sampled = sampled else { return }
+            Task { @MainActor in
+                self.applyNSColor(sampled)
+            }
+        }
+    }
+
+    private func currentHexString() -> String {
+        hexString(from: currentCustomNSColor)
+    }
+
+    private func hexString(from color: NSColor) -> String {
+        let srgb = color.usingColorSpace(.sRGB) ?? color
+        let r = Int(round(min(max(srgb.redComponent, 0), 1) * 255))
+        let g = Int(round(min(max(srgb.greenComponent, 0), 1) * 255))
+        let b = Int(round(min(max(srgb.blueComponent, 0), 1) * 255))
+        return String(format: "#%02X%02X%02X", r, g, b)
+    }
+
+    private func colorFromHex(_ raw: String) -> NSColor? {
+        var cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.hasPrefix("#") {
+            cleaned.removeFirst()
+        }
+        guard cleaned.count == 6, let value = UInt32(cleaned, radix: 16) else {
+            return nil
+        }
+        let r = CGFloat((value >> 16) & 0xFF) / 255.0
+        let g = CGFloat((value >> 8) & 0xFF) / 255.0
+        let b = CGFloat(value & 0xFF) / 255.0
+        return NSColor(srgbRed: r, green: g, blue: b, alpha: 1.0)
+    }
+}
+
+// MARK: - Native NSView Color Picker Controls (Never Scroll Form or Move Settings Window)
+
+private struct NativeSBSquarePicker: NSViewRepresentable {
+    var hue: Double
+    var saturation: Double
+    var brightness: Double
+    var onChange: (Double, Double) -> Void
+
+    func makeNSView(context: Context) -> SBSquareNSView {
+        let view = SBSquareNSView()
+        view.onChange = onChange
+        view.hue = hue
+        view.saturation = saturation
+        view.brightness = brightness
+        return view
+    }
+
+    func updateNSView(_ nsView: SBSquareNSView, context: Context) {
+        nsView.onChange = onChange
+        nsView.hue = hue
+        nsView.saturation = saturation
+        nsView.brightness = brightness
+        nsView.needsDisplay = true
+    }
+
+    final class SBSquareNSView: NSView {
+        var hue: Double = 0.48
+        var saturation: Double = 0.58
+        var brightness: Double = 0.44
+        var onChange: ((Double, Double) -> Void)?
+
+        override var mouseDownCanMoveWindow: Bool { false }
+        override var isFlipped: Bool { true }
+
+        override func draw(_ dirtyRect: NSRect) {
+            super.draw(dirtyRect)
+            let clip = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
+            NSGraphicsContext.saveGraphicsState()
+            clip.addClip()
+
+            let hueColor = NSColor(hue: hue, saturation: 1.0, brightness: 1.0, alpha: 1.0)
+            if let satGrad = NSGradient(starting: .white, ending: hueColor) {
+                satGrad.draw(in: bounds, angle: 0)
+            }
+            if let briGrad = NSGradient(starting: NSColor(white: 0, alpha: 0), ending: .black) {
+                briGrad.draw(in: bounds, angle: 90)
+            }
+            NSGraphicsContext.restoreGraphicsState()
+
+            NSColor.labelColor.withAlphaComponent(0.16).setStroke()
+            clip.lineWidth = 1
+            clip.stroke()
+
+            let thumbPoint = NSPoint(x: saturation * bounds.width, y: (1 - brightness) * bounds.height)
+            let outerRect = NSRect(x: thumbPoint.x - 8, y: thumbPoint.y - 8, width: 16, height: 16)
+            NSColor.black.withAlphaComponent(0.45).setStroke()
+            let outer = NSBezierPath(ovalIn: outerRect)
+            outer.lineWidth = 3
+            outer.stroke()
+
+            let innerRect = NSRect(x: thumbPoint.x - 7, y: thumbPoint.y - 7, width: 14, height: 14)
+            NSColor.white.setStroke()
+            let inner = NSBezierPath(ovalIn: innerRect)
+            inner.lineWidth = 2
+            inner.stroke()
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            update(with: event)
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            update(with: event)
+        }
+
+        private func update(with event: NSEvent) {
+            let p = convert(event.locationInWindow, from: nil)
+            let w = max(1, bounds.width)
+            let h = max(1, bounds.height)
+            let newSat = Double(min(max(p.x / w, 0), 1))
+            let newBri = Double(min(max(1 - (p.y / h), 0), 1))
+            saturation = newSat
+            brightness = newBri
+            needsDisplay = true
+            onChange?(newSat, newBri)
+        }
+    }
+}
+
+private struct NativeHueSlider: NSViewRepresentable {
+    var hue: Double
+    var onChange: (Double) -> Void
+
+    func makeNSView(context: Context) -> HueSliderNSView {
+        let view = HueSliderNSView()
+        view.onChange = onChange
+        view.hue = hue
+        return view
+    }
+
+    func updateNSView(_ nsView: HueSliderNSView, context: Context) {
+        nsView.onChange = onChange
+        nsView.hue = hue
+        nsView.needsDisplay = true
+    }
+
+    final class HueSliderNSView: NSView {
+        var hue: Double = 0.48
+        var onChange: ((Double) -> Void)?
+
+        override var mouseDownCanMoveWindow: Bool { false }
+        override var isFlipped: Bool { true }
+
+        override func draw(_ dirtyRect: NSRect) {
+            super.draw(dirtyRect)
+            let trackRect = NSRect(x: 0, y: (bounds.height - 12) / 2, width: bounds.width, height: 12)
+            let trackPath = NSBezierPath(roundedRect: trackRect, xRadius: 6, yRadius: 6)
+
+            let stops: [NSColor] = [
+                NSColor(hue: 0.0, saturation: 1, brightness: 1, alpha: 1),
+                NSColor(hue: 1.0 / 6.0, saturation: 1, brightness: 1, alpha: 1),
+                NSColor(hue: 2.0 / 6.0, saturation: 1, brightness: 1, alpha: 1),
+                NSColor(hue: 3.0 / 6.0, saturation: 1, brightness: 1, alpha: 1),
+                NSColor(hue: 4.0 / 6.0, saturation: 1, brightness: 1, alpha: 1),
+                NSColor(hue: 5.0 / 6.0, saturation: 1, brightness: 1, alpha: 1),
+                NSColor(hue: 1.0, saturation: 1, brightness: 1, alpha: 1),
+            ]
+            if let gradient = NSGradient(colors: stops) {
+                NSGraphicsContext.saveGraphicsState()
+                trackPath.addClip()
+                gradient.draw(in: trackRect, angle: 0)
+                NSGraphicsContext.restoreGraphicsState()
+            }
+
+            NSColor.labelColor.withAlphaComponent(0.14).setStroke()
+            trackPath.lineWidth = 1
+            trackPath.stroke()
+
+            let thumbX = min(max(hue * bounds.width, 8), max(8, bounds.width - 8))
+            let thumbRect = NSRect(x: thumbX - 8, y: (bounds.height - 16) / 2, width: 16, height: 16)
+            let thumbPath = NSBezierPath(ovalIn: thumbRect)
+            NSColor(hue: hue, saturation: 1, brightness: 1, alpha: 1).setFill()
+            thumbPath.fill()
+            NSColor.white.setStroke()
+            thumbPath.lineWidth = 2
+            thumbPath.stroke()
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            update(with: event)
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            update(with: event)
+        }
+
+        private func update(with event: NSEvent) {
+            let p = convert(event.locationInWindow, from: nil)
+            let w = max(1, bounds.width)
+            let newHue = Double(min(max(p.x / w, 0), 1))
+            hue = newHue
+            needsDisplay = true
+            onChange?(newHue)
         }
     }
 }

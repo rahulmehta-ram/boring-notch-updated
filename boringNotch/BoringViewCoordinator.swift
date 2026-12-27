@@ -61,6 +61,52 @@ class BoringViewCoordinator: ObservableObject {
     @AppStorage("musicLiveActivityEnabled") var musicLiveActivityEnabled: Bool = true
     @AppStorage("currentMicStatus") var currentMicStatus: Bool = true
 
+    @AppStorage("notchDockEdge") var dockEdge: NotchDockEdge = .top {
+        didSet {
+            objectWillChange.send()
+            if !suppressDockNotification && oldValue != dockEdge {
+                NotificationCenter.default.post(name: .notchDockPositionChanged, object: nil)
+            }
+        }
+    }
+
+    /// Normalized position along the docked edge (0.0...1.0).
+    /// Along `.top`, 0.0 is left edge and 1.0 is right edge (0.5 is centered).
+    /// Along `.left`/`.right`, 0.0 is bottom and 1.0 is top (0.5 is vertically centered).
+    @AppStorage("notchDockOffset") var dockOffset: Double = 0.5 {
+        didSet {
+            let clamped = min(max(dockOffset, 0.0), 1.0)
+            if clamped != dockOffset {
+                dockOffset = clamped
+                return
+            }
+            objectWillChange.send()
+            if !suppressDockNotification && oldValue != dockOffset {
+                NotificationCenter.default.post(name: .notchDockPositionChanged, object: nil)
+            }
+        }
+    }
+
+    var isVertical: Bool {
+        dockEdge.isVertical
+    }
+
+    @Published var isDraggingWindow: Bool = false
+    private var suppressDockNotification: Bool = false
+
+    func setDockPosition(edge: NotchDockEdge, offset: Double, notify: Bool = true) {
+        let clampedOffset = min(max(offset, 0.0), 1.0)
+        let changed = (dockEdge != edge) || (abs(dockOffset - clampedOffset) > 0.0001)
+        suppressDockNotification = true
+        dockEdge = edge
+        dockOffset = clampedOffset
+        suppressDockNotification = false
+        objectWillChange.send()
+        if notify && changed {
+            NotificationCenter.default.post(name: .notchDockPositionChanged, object: nil)
+        }
+    }
+
     @AppStorage("alwaysShowTabs") var alwaysShowTabs: Bool = true {
         didSet {
             if !alwaysShowTabs {

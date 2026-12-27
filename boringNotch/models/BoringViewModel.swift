@@ -17,7 +17,47 @@ class BoringViewModel: NSObject, ObservableObject {
     let animation: Animation?
 
     @Published var contentType: ContentType = .normal
-    @Published private(set) var notchState: NotchState = .closed
+    @Published private(set) var notchState: NotchState = .closed {
+        didSet {
+            if oldValue != notchState {
+                NotificationCenter.default.post(name: .topNotchStateChanged, object: self)
+            }
+        }
+    }
+    @Published var sideDisplayState: SideNotchDisplayState = .docked {
+        didSet {
+            if oldValue != sideDisplayState {
+                NotificationCenter.default.post(name: .sideNotchStateChanged, object: self)
+            }
+        }
+    }
+    @Published var isScrubbingSideProgress: Bool = false
+    @Published var isScrubbingTopProgress: Bool = false
+    @Published var isSidePointerDown: Bool = false
+    /// Live interactive control rects (in SwiftUI global coordinates) inside the active notch panel (top or side).
+    /// Any mouse-down outside these rects and inside the visible notch rect starts a direct drag without Option.
+    var sideCapsuleRect: CGRect = .zero
+    var sideInteractiveRects: [String: CGRect] = [:]
+    var topNotchRect: CGRect = .zero
+    var topInteractiveRects: [String: CGRect] = [:]
+
+    func shouldDirectDragNotch(atWindowPoint point: NSPoint, windowHeight: CGFloat) -> Bool {
+        // Convert AppKit window point (bottom-left origin) to SwiftUI global point (top-left origin).
+        let swiftUIPoint = CGPoint(x: point.x, y: windowHeight - point.y)
+        if coordinator.isVertical {
+            guard sideCapsuleRect.contains(swiftUIPoint) else { return false }
+            for rect in sideInteractiveRects.values where rect.contains(swiftUIPoint) {
+                return false
+            }
+            return true
+        } else {
+            guard topNotchRect.contains(swiftUIPoint) else { return false }
+            for rect in topInteractiveRects.values where rect.contains(swiftUIPoint) {
+                return false
+            }
+            return true
+        }
+    }
 
     @Published var dragDetectorTargeting: Bool = false
     @Published var generalDropTargeting: Bool = false
@@ -176,22 +216,67 @@ class BoringViewModel: NSObject, ObservableObject {
         }
     }
     
-    func isMouseHovering(position: NSPoint = NSEvent.mouseLocation) -> Bool {
-        let screenFrame = getScreenFrame(screenUUID)
-        if let frame = screenFrame {
-            
-            let baseY = frame.maxY - notchSize.height
-            let baseX = frame.midX - notchSize.width / 2
-            
-            return position.y >= baseY && position.x >= baseX && position.x <= baseX + notchSize.width
-        }
-        
-        return false
+    @MainActor
+    var currentOpenNotchSize: CGSize {
+        let showCamera = Defaults[.showMirror] && webcamManager.cameraAvailable && isCameraExpanded
+        return openNotchPanelSize(
+            for: coordinator.dockEdge,
+            currentView: coordinator.currentView,
+            showCalendar: Defaults[.showCalendar],
+            showCamera: showCamera
+        )
     }
 
+    @MainActor
+    func refreshOpenNotchSizeIfNeeded() {
+        guard notchState == .open else { return }
+        notchSize = currentOpenNotchSize
+    }
+
+    @MainActor
+    func isMouseHovering(position: NSPoint = NSEvent.mouseLocation) -> Bool {
+        let screen = screenUUID.flatMap { NSScreen.screen(withUUID: $0) } ?? NSScreen.main
+        guard let screen = screen else { return false }
+
+        let activeWindowSize = boringNotchWindowSize(
+            for: coordinator.dockEdge,
+            sideState: sideDisplayState,
+            topIsOpen: notchState == .open,
+            screen: screen
+        )
+        let activeNotchSize: CGSize
+        if coordinator.isVertical {
+            activeNotchSize = LiquidDragConfig.scaledPanelSize(for: sideDisplayState)
+        } else {
+            activeNotchSize = notchState == .open
+                ? LiquidDragConfig.effectiveTopBigSize(screen: screen)
+                : LiquidDragConfig.effectiveTopSmallSize(screen: screen)
+        }
+        let notchRect = NotchDockGeometry.visibleNotchRect(
+            edge: coordinator.dockEdge,
+            offset: coordinator.dockOffset,
+            windowSize: activeWindowSize,
+            notchSize: activeNotchSize,
+            on: screen
+        )
+        return notchRect.contains(position)
+    }
+
+    @MainActor
     func open() {
-        self.notchSize = openNotchSize
-        self.notchState = .open
+        let openSize = currentOpenNotchSize
+        if self.notchSize != openSize {
+            self.notchSize = openSize
+        }
+        if self.notchState != .open {
+            self.notchState = .open
+        }
+        if coordinator.isVertical {
+            let targetSideState: SideNotchDisplayState = coordinator.currentView == .shelf ? .shelf : .open
+            if self.sideDisplayState != targetSideState {
+                self.sideDisplayState = targetSideState
+            }
+        }
         
         // Force music information update when notch is opened
         MusicManager.shared.forceUpdate()
@@ -202,18 +287,51 @@ class BoringViewModel: NSObject, ObservableObject {
         if SharingStateManager.shared.preventNotchClose {
             return
         }
-        self.notchSize = getClosedNotchSize(screenUUID: self.screenUUID)
-        self.closedNotchSize = self.notchSize
-        self.notchState = .closed
-        self.isBatteryPopoverActive = false
-        self.coordinator.sneakPeek.show = false
-        self.edgeAutoOpenActive = false
+        let closedSize = getClosedNotchSize(screenUUID: self.screenUUID)
+        if self.notchSize != closedSize {
+            self.notchSize = closedSize
+        }
+        if self.closedNotchSize != closedSize {
+            self.closedNotchSize = closedSize
+        }
+        if self.notchState != .closed {
+            self.notchState = .closed
+        }
+        if self.sideDisplayState != .docked {
+            self.sideDisplayState = .docked
+        }
+        if !self.sideInteractiveRects.isEmpty {
+            self.sideInteractiveRects.removeAll()
+        }
+        if !self.topInteractiveRects.isEmpty {
+            self.topInteractiveRects.removeAll()
+        }
+        if self.isScrubbingSideProgress {
+            self.isScrubbingSideProgress = false
+        }
+        if self.isScrubbingTopProgress {
+            self.isScrubbingTopProgress = false
+        }
+        if self.isSidePointerDown {
+            self.isSidePointerDown = false
+        }
+        if self.isBatteryPopoverActive {
+            self.isBatteryPopoverActive = false
+        }
+        if self.coordinator.sneakPeek.show {
+            self.coordinator.sneakPeek.show = false
+        }
+        if self.edgeAutoOpenActive {
+            self.edgeAutoOpenActive = false
+        }
 
         // Set the current view to shelf if it contains files and the user enables openShelfByDefault
         // Otherwise, if the user has not enabled openLastShelfByDefault, set the view to home
-    if !ShelfStateViewModel.shared.isEmpty && Defaults[.openShelfByDefault] {
-            coordinator.currentView = .shelf
-        } else if !coordinator.openLastTabByDefault {
+        if !ShelfStateViewModel.shared.isEmpty && Defaults[.openShelfByDefault] {
+            if coordinator.currentView != .shelf {
+                coordinator.currentView = .shelf
+            }
+        } else if !coordinator.openLastTabByDefault && coordinator.currentView != .home {
             coordinator.currentView = .home
         }
     }

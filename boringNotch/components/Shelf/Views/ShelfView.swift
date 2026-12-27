@@ -10,20 +10,41 @@ import AppKit
 
 struct ShelfView: View {
     @EnvironmentObject var vm: BoringViewModel
+    @ObservedObject var coordinator = BoringViewCoordinator.shared
     @StateObject var tvm = ShelfStateViewModel.shared
     @StateObject var selection = ShelfSelectionModel.shared
     @StateObject private var quickLookService = QuickLookService()
     private let spacing: CGFloat = 8
 
+    private var isVertical: Bool {
+        coordinator.isVertical
+    }
+
     var body: some View {
-        HStack(spacing: 12) {
-            FileShareView()
-                .aspectRatio(1, contentMode: .fit)
-                .environmentObject(vm)
-            panel
-                .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .data], isTargeted: $vm.dragDetectorTargeting) { providers in
-                    handleDrop(providers: providers)
-                }
+        let layout = isVertical
+            ? AnyLayout(VStackLayout(alignment: .center, spacing: 12))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+
+        layout {
+            if isVertical {
+                FileShareView()
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 110)
+                    .environmentObject(vm)
+                panel
+                    .frame(maxWidth: .infinity, minHeight: 140)
+                    .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .data], isTargeted: $vm.dragDetectorTargeting) { providers in
+                        handleDrop(providers: providers)
+                    }
+            } else {
+                FileShareView()
+                    .aspectRatio(1, contentMode: .fit)
+                    .environmentObject(vm)
+                panel
+                    .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .data], isTargeted: $vm.dragDetectorTargeting) { providers in
+                        handleDrop(providers: providers)
+                    }
+            }
         }
         // Bind Quick Look to shelf selection
         .onChange(of: selection.selectedIDs) {

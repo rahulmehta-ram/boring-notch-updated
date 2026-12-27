@@ -23,6 +23,18 @@ struct SystemEventIndicatorModifier: View {
     let showSlider: Bool = false
     var sendEventBack: (CGFloat) -> Void
     
+    @Default(.sideNotchColorPreset) private var colorPreset
+    @Default(.sideNotchCustomColorData) private var customColorData
+    @Default(.sideNotchOutlineEnabled) private var outlineEnabled
+
+    private var theme: SideNotchTheme {
+        SideNotchTheme.resolve(
+            preset: colorPreset,
+            customData: customColorData,
+            outlineEnabled: outlineEnabled
+        )
+    }
+
     var body: some View {
         HStack(spacing: 14) {
             switch (eventType) {
@@ -43,18 +55,18 @@ struct SystemEventIndicatorModifier: View {
                     Image(systemName: "sun.max.fill")
                         .contentTransition(.symbolEffect)
                         .frame(width: 20, height: 15)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(theme.primaryText)
                 case .backlight:
                     Image(systemName: value > 0.5 ? "light.max" : "light.min")
                         .contentTransition(.interpolate)
                         .frame(width: 20, height: 15)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(theme.primaryText)
                 case .mic:
                     Image(systemName: "mic")
                         .symbolVariant(value > 0 ? .none : .slash)
                         .contentTransition(.interpolate)
                         .frame(width: 20, height: 15)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(theme.primaryText)
                 default:
                     EmptyView()
             }
@@ -63,17 +75,18 @@ struct SystemEventIndicatorModifier: View {
                 if Defaults[.showClosedNotchHUDPercentage] {
                     Text("\(Int(value * 100))%")
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(theme.primaryText)
                         .monospacedDigit()
                         .frame(width: 35, alignment: .trailing)
                 }
             } else {
                 Text("Mic \(value > 0 ? "unmuted" : "muted")")
-                    .foregroundStyle(.gray)
+                    .foregroundStyle(theme.secondaryText)
                     .lineLimit(1)
                     .allowsTightening(true)
             }
         }
+        .foregroundStyle(theme.primaryText)
         .frame(maxWidth: .infinity, alignment: .leading)
         .symbolVariant(.fill)
         .imageScale(.large)
@@ -102,30 +115,41 @@ struct DraggableProgressBar: View {
     
     @State private var isDragging = false
     @State private var dragOffset: CGFloat = 0
+    @Default(.sideNotchColorPreset) private var colorPreset
+    @Default(.sideNotchCustomColorData) private var customColorData
+    @Default(.sideNotchOutlineEnabled) private var outlineEnabled
+
+    private var theme: SideNotchTheme {
+        SideNotchTheme.resolve(
+            preset: colorPreset,
+            customData: customColorData,
+            outlineEnabled: outlineEnabled
+        )
+    }
     
     var body: some View {
         VStack {
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     Capsule()
-                        .fill(.tertiary)
+                        .fill(theme.progressTrack)
                     Capsule()
                         .fill(
                             Defaults[.enableGradient] ?
                                 AnyShapeStyle(LinearGradient(
                                     colors: Defaults[.systemEventIndicatorUseAccent] ?
                                         [Color.effectiveAccent, Color.effectiveAccent.ensureMinimumBrightness(factor: 0.2)] :
-                                        [Color.white, Color.white.opacity(0.2)],
+                                        [theme.progressFill, theme.progressFill.opacity(0.25)],
                                     startPoint: .trailing,
                                     endPoint: .leading
                                 )) :
-                                AnyShapeStyle(Defaults[.systemEventIndicatorUseAccent] ? Color.effectiveAccent : Color.white)
+                                AnyShapeStyle(Defaults[.systemEventIndicatorUseAccent] ? Color.effectiveAccent : theme.progressFill)
                         )
                         .frame(width: max(0, min(geo.size.width * value, geo.size.width)))
                         .shadow(color: Defaults[.systemEventIndicatorShadow] ?
                             (Defaults[.systemEventIndicatorUseAccent] ?
                                 Color.effectiveAccent.ensureMinimumBrightness(factor: 0.7) :
-                                Color.white) :
+                                theme.progressFill) :
                             Color.clear,
                             radius: 8, x: 3)
                         .opacity(value.isZero ? 0 : 1)

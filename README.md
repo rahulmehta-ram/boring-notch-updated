@@ -1,3 +1,76 @@
+# Boring Notch (Updated Fork)
+
+> An open-source fork of **[TheBoredTeam/boring.notch](https://github.com/TheBoredTeam/boring.notch)** (licensed under **GPL-3.0**) featuring draggable top/left/right edge snapping with a living-liquid orb transition, a vertical side-docked capsule, a redesigned vertical side HUD, a unified Notch Style & Color system, and independent width/height controls.
+
+## Download (macOS DMG)
+
+- **Direct download**: **[Download BoringNotch.dmg](https://github.com/rahulmehta-ram/boring-notch-updated/releases/latest/download/BoringNotch.dmg)** *(Apple Silicon / arm64, macOS 14 Sonoma or later)*
+- **All releases**: https://github.com/rahulmehta-ram/boring-notch-updated/releases
+
+### Install Steps
+
+1. Download **BoringNotch.dmg** and open it.
+2. Drag **Boring Notch** into your `/Applications` folder.
+3. Because this build is not notarized with a paid Apple Developer ID certificate, macOS Gatekeeper may warn you on first launch. Remove the quarantine flag once in Terminal:
+
+   ```bash
+   xattr -dr com.apple.quarantine "/Applications/Boring Notch.app"
+   ```
+
+4. Launch **Boring Notch** from Applications.
+5. *(Optional, for Volume / Brightness / Backlight / Mic HUD replacement)* Open **Settings → HUDs → Request Accessibility**, and enable **Boring Notch** in **System Settings → Privacy & Security → Accessibility**.
+
+---
+
+## What's New in This Fork
+
+- **Draggable Edge Snapping (Top / Left / Right)** — Press and drag any non-interactive area (over `4 pt`), use **Option-drag** anywhere, or drag the handle to move the notch to the **top**, **left**, or **right** edge (never the bottom). Position and edge are persisted across launches.
+- **Liquid Drag & Morph (Stage 1)** — Detaches into a `52 pt` orb showing album art + waveform (or the app glyph when idle), with a magnetic curved latch neck near valid edges and smooth snap-back when released elsewhere. Respects Reduce Motion.
+- **Vertical Side-Docked Capsule (Left & Right)** — Fully rounded capsule (`8 pt` from the screen edge, mirrored on the right) with 6 states: **Docked**, **Touch**, **Peek** (after hover delay), **Open**, **Shelf**, and smooth **Close**.
+- **Redesigned Vertical Side HUD** — Tall vertical `8 pt` rounded level bar filling bottom-to-top with a `20 pt` icon and `12 pt` bold percentage (or `On` / `Off` for mic without a level). Supports dragging up/down for volume & brightness without moving the notch, plus muted slashed icons and existing accent/gradient/glow/percentage settings.
+- **Compact Top Notch** — Rests at `~260×50 pt` with concave top shoulders, rounded bottom corners, album art on the left, waveform + stacked battery/percentage on the right, and expands cleanly to `~480×230 pt`.
+- **Unified Notch Style & Color** — Single **Notch color** + **Outline** setting under **Appearance → Notch Style & Color** with `Black`, `Graphite`, `Silver`, `Blue`, `Purple`, and an inline `Custom` picker (saturation/brightness square, hue slider, hex field, eyedropper, and 13 preset dots). Applies live to top, side, HUDs, and liquid drag shapes with automatic light/dark text contrast.
+- **Independent Size Sliders** — Separate **Width** and **Height** sliders (`80%–130%`, default `100%`) for Top small, Top big, Side small, and Side big, plus a single **Reset** button.
+- **Reconnected Features** — Volume/brightness/backlight/mic HUDs, hover settings (`openNotchOnHover`, `minimumHoverDuration`, `enableHaptics`), battery/charging toggles and notifications, music sneak peek shortcut, **Calendar & Reminders**, **Camera Mirror**, and **trackpad gestures**.
+- **Stability Fixes** — Prevented side-notch hover state resets during window repositioning and eliminated redundant `onChange` / `window.setFrame` update loops.
+
+---
+
+## How to Use
+
+### Moving & Docking the Notch
+- **Direct drag**: Click and drag any empty area of the top or side notch (moving more than `4 pt` starts the liquid drag; a quick click opens the panel).
+- **Option-drag / Drag handle**: Hold `Option` and drag anywhere on the notch, or drag the centered handle bar.
+- **Quick switch**: Right-click the notch → **Dock Edge** → choose **Top**, **Left**, or **Right**.
+
+### Top & Side States
+- **Top notch**: Hover (when `openNotchOnHover` is on) or click to expand; move away or swipe up on the trackpad to close.
+- **Side notch**: Rests as a compact vertical capsule (`Docked`), grows slightly on hover (`Touch`), expands into a compact media card (`Peek`), and opens to full vertical controls on click (`Open`). Click outside or move away to close (stays open while scrubbing or dragging files).
+- **Shelf**: Drag any file onto the notch to open the **Shelf** tab, or switch to **Shelf** manually.
+
+### Colors, Outline & Sizes
+- Open **Settings** (menu bar sparkle icon or gear icon inside the notch) → **Appearance**:
+  - **Notch Style & Color**: Choose a preset or click **Custom** to pick any color using the inline picker, hex code, eyedropper, or preset dots. Toggle **Outline** on/off or hit **Reset** (`Graphite`, outline on).
+  - **Size Configuration**: Independently tune **Width** and **Height** (`80%–130%`) for Top small, Top big, Side small, and Side big, or click **Reset**.
+
+### HUDs, Calendar, Mirror & Gestures
+- **HUDs**: Open **Settings → HUDs**, grant Accessibility access, and toggle **Replace system HUD**. Customize percentage, accent tint, gradient, and glow—both top and side HUDs honor these settings. On the side notch, drag the vertical bar up/down for volume or brightness.
+- **Calendar & Reminders**: Enable **Calendar** in Settings, then click the calendar icon inside the open top or side notch.
+- **Camera Mirror**: Enable **Mirror** in Settings, then click the camera icon inside the open notch.
+- **Trackpad Gestures**: Two-finger swipe down/up on the top notch (or inward/outward on the side notch) to open and close.
+
+---
+
+## Original Project & Credits
+
+This fork builds directly on **[TheBoredTeam/boring.notch](https://github.com/TheBoredTeam/boring.notch)** under the **GNU General Public License v3.0 (GPL-3.0)** ([LICENSE](./LICENSE)). All original commit history, attributions, and credits to the original creators and contributors (including Harsh Vardhan Goswami, Richard Kunkli, Alexander, and TheBoredTeam contributors) are preserved in this repository.
+
+- Upstream repository: https://github.com/TheBoredTeam/boring.notch
+
+---
+
+## Upstream README (Reference)
+
 <h1 align="center">
   <br>
   <a href="http://theboring.name"><img src="https://framerusercontent.com/images/RFK4vs0kn8pRMuOO58JeyoemXA.png?scale-down-to=256" alt="Boring Notch" width="150"></a>
@@ -141,8 +214,8 @@ brew install --cask TheBoredTeam/boring-notch/boring-notch
 
 1. **Clone the Repository**:
    ```bash
-   git clone https://github.com/TheBoredTeam/boring.notch.git
-   cd boring.notch
+   git clone https://github.com/rahulmehta-ram/boring-notch-updated.git
+   cd boring-notch-updated
    ```
 
 2. **Open the Project in Xcode**:

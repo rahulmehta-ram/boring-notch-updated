@@ -10,105 +10,148 @@ import Defaults
 
 struct InlineHUD: View {
     @EnvironmentObject var vm: BoringViewModel
+    @ObservedObject var coordinator = BoringViewCoordinator.shared
     @Binding var type: SneakContentType
     @Binding var value: CGFloat
     @Binding var icon: String
     @Binding var hoverAnimation: Bool
     @Binding var gestureProgress: CGFloat
+
+    @Default(.sideNotchColorPreset) private var colorPreset
+    @Default(.sideNotchCustomColorData) private var customColorData
+    @Default(.sideNotchOutlineEnabled) private var outlineEnabled
+
+    private var theme: SideNotchTheme {
+        SideNotchTheme.resolve(
+            preset: colorPreset,
+            customData: customColorData,
+            outlineEnabled: outlineEnabled
+        )
+    }
+
+    private var isVertical: Bool {
+        coordinator.isVertical
+    }
+
     var body: some View {
-        HStack {
-            HStack(spacing: 5) {
-                Group {
-                    switch (type) {
-                        case .volume:
-                            if icon.isEmpty {
-                                Image(systemName: SpeakerSymbol(value))
-                                    .contentTransition(.interpolate)
-                                    .symbolVariant(value > 0 ? .none : .slash)
-                                    .frame(width: 20, height: 15, alignment: .leading)
-                            } else {
-                                Image(systemName: icon)
-                                    .contentTransition(.interpolate)
-                                    .opacity(value.isZero ? 0.6 : 1)
-                                    .scaleEffect(value.isZero ? 0.85 : 1)
-                                    .frame(width: 20, height: 15, alignment: .leading)
-                            }
-                        case .brightness:
-                            Image(systemName: BrightnessSymbol(value))
-                                .contentTransition(.interpolate)
-                                .frame(width: 20, height: 15, alignment: .center)
-                        case .backlight:
-                            Image(systemName: value > 0.5 ? "light.max" : "light.min")
-                                .contentTransition(.interpolate)
-                                .frame(width: 20, height: 15, alignment: .center)
-                        case .mic:
-                            Image(systemName: "mic")
-                                .symbolRenderingMode(.hierarchical)
-                                .symbolVariant(value > 0 ? .none : .slash)
-                                .contentTransition(.interpolate)
-                                .frame(width: 20, height: 15, alignment: .center)
-                        default:
-                            EmptyView()
-                    }
-                }
-                .foregroundStyle(.white)
-                .symbolVariant(.fill)
-                
-                Text(Type2Name(type))
-                    .font(.subheadline)
-                    .fontWeight(.medium)
-                    .lineLimit(1)
-                    .allowsTightening(true)
-                    .contentTransition(.numericText())
-            }
-            .frame(width: 100 - (hoverAnimation ? 0 : 12) + gestureProgress / 2, height: vm.notchSize.height - (hoverAnimation ? 0 : 12), alignment: .leading)
-            
-            Rectangle()
-                .fill(.black)
-                .frame(width: vm.closedNotchSize.width - 20)
-            
-            HStack {
-                if (type == .mic) {
-                    Text(value.isZero ? "muted" : "unmuted")
-                        .foregroundStyle(.gray)
+        let layout = isVertical
+            ? AnyLayout(VStackLayout(alignment: .center, spacing: 6))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 8))
+
+        layout {
+            if isVertical {
+                iconView
+                valueIndicator
+            } else {
+                HStack(spacing: 5) {
+                    iconView
+                    Text(Type2Name(type))
+                        .font(.subheadline)
+                        .fontWeight(.medium)
                         .lineLimit(1)
                         .allowsTightening(true)
-                        .multilineTextAlignment(.trailing)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .contentTransition(.numericText())
+                }
+                .frame(width: 100 - (hoverAnimation ? 0 : 12) + gestureProgress / 2, height: vm.notchSize.height - (hoverAnimation ? 0 : 12), alignment: .leading)
+
+                Rectangle()
+                    .fill(theme.background)
+                    .frame(width: vm.closedNotchSize.width - 20)
+
+                valueIndicator
+                    .padding(.trailing, 4)
+                    .frame(width: 100 - (hoverAnimation ? 0 : 12) + gestureProgress / 2, height: vm.closedNotchSize.height - (hoverAnimation ? 0 : 12), alignment: .center)
+            }
+        }
+        .padding(.vertical, isVertical ? 6 : 0)
+        .frame(
+            width: isVertical ? 76 : nil,
+            height: isVertical ? nil : vm.closedNotchSize.height + (hoverAnimation ? 8 : 0),
+            alignment: .center
+        )
+    }
+
+    private var iconView: some View {
+        Group {
+            switch type {
+            case .volume:
+                if icon.isEmpty {
+                    Image(systemName: SpeakerSymbol(value))
                         .contentTransition(.interpolate)
+                        .symbolVariant(value > 0 ? .none : .slash)
+                        .frame(width: 20, height: 15, alignment: isVertical ? .center : .leading)
                 } else {
-                        HStack {
-                        DraggableProgressBar(value: $value, onChange: { v in
-                            if type == .volume {
-                                VolumeManager.shared.setAbsolute(Float32(v))
-                            } else if type == .brightness {
-                                BrightnessManager.shared.setAbsolute(value: Float32(v))
-                            }
-                        })
-                        if (type == .volume && value.isZero) {
-                            Text("muted")
-                                .font(.caption)
-                                .fontWeight(.medium)
-                                .foregroundStyle(.gray)
-                                .lineLimit(1)
-                                .allowsTightening(true)
-                                .multilineTextAlignment(.trailing)
-                        } else if Defaults[.showClosedNotchHUDPercentage] {
-                            Text("\(Int(value * 100))%")
-                                .font(.caption)
-                                .fontWeight(.medium)
-                                .foregroundStyle(.gray)
-                                .lineLimit(1)
-                                .allowsTightening(true)
-                                .multilineTextAlignment(.trailing)
-                        }
+                    Image(systemName: icon)
+                        .contentTransition(.interpolate)
+                        .opacity(value.isZero ? 0.6 : 1)
+                        .scaleEffect(value.isZero ? 0.85 : 1)
+                        .frame(width: 20, height: 15, alignment: isVertical ? .center : .leading)
+                }
+            case .brightness:
+                Image(systemName: BrightnessSymbol(value))
+                    .contentTransition(.interpolate)
+                    .frame(width: 20, height: 15, alignment: .center)
+            case .backlight:
+                Image(systemName: value > 0.5 ? "light.max" : "light.min")
+                    .contentTransition(.interpolate)
+                    .frame(width: 20, height: 15, alignment: .center)
+            case .mic:
+                Image(systemName: "mic")
+                    .symbolRenderingMode(.hierarchical)
+                    .symbolVariant(value > 0 ? .none : .slash)
+                    .contentTransition(.interpolate)
+                    .frame(width: 20, height: 15, alignment: .center)
+            default:
+                EmptyView()
+            }
+        }
+        .foregroundStyle(theme.primaryText)
+        .symbolVariant(.fill)
+    }
+
+    @ViewBuilder
+    private var valueIndicator: some View {
+        if type == .mic {
+            Text(value.isZero ? "muted" : "unmuted")
+                .font(isVertical ? .caption2 : .body)
+                .foregroundStyle(theme.secondaryText)
+                .lineLimit(1)
+                .allowsTightening(true)
+                .multilineTextAlignment(isVertical ? .center : .trailing)
+                .frame(maxWidth: .infinity, alignment: isVertical ? .center : .trailing)
+                .contentTransition(.interpolate)
+        } else {
+            let indicatorLayout = isVertical
+                ? AnyLayout(VStackLayout(spacing: 4))
+                : AnyLayout(HStackLayout(spacing: 6))
+
+            indicatorLayout {
+                DraggableProgressBar(value: $value, onChange: { v in
+                    if type == .volume {
+                        VolumeManager.shared.setAbsolute(Float32(v))
+                    } else if type == .brightness {
+                        BrightnessManager.shared.setAbsolute(value: Float32(v))
                     }
+                })
+                if type == .volume && value.isZero {
+                    Text("muted")
+                        .font(.caption)
+                        .fontWeight(.medium)
+                        .foregroundStyle(theme.secondaryText)
+                        .lineLimit(1)
+                        .allowsTightening(true)
+                        .multilineTextAlignment(isVertical ? .center : .trailing)
+                } else if Defaults[.showClosedNotchHUDPercentage] || isVertical {
+                    Text("\(Int(value * 100))%")
+                        .font(.caption)
+                        .fontWeight(.medium)
+                        .foregroundStyle(theme.secondaryText)
+                        .lineLimit(1)
+                        .allowsTightening(true)
+                        .multilineTextAlignment(isVertical ? .center : .trailing)
                 }
             }
-            .padding(.trailing, 4)
-            .frame(width: 100 - (hoverAnimation ? 0 : 12) + gestureProgress / 2, height: vm.closedNotchSize.height - (hoverAnimation ? 0 : 12), alignment: .center)
         }
-        .frame(height: vm.closedNotchSize.height + (hoverAnimation ? 8 : 0), alignment: .center)
     }
     
     func SpeakerSymbol(_ value: CGFloat) -> String {

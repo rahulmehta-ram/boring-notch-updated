@@ -11,13 +11,16 @@ import SwiftUI
 struct NotchShape: Shape {
     private var topCornerRadius: CGFloat
     private var bottomCornerRadius: CGFloat
+    private var edge: NotchDockEdge
 
     init(
         topCornerRadius: CGFloat? = nil,
-        bottomCornerRadius: CGFloat? = nil
+        bottomCornerRadius: CGFloat? = nil,
+        edge: NotchDockEdge = .top
     ) {
         self.topCornerRadius = topCornerRadius ?? 6
         self.bottomCornerRadius = bottomCornerRadius ?? 14
+        self.edge = edge
     }
 
     var animatableData: AnimatablePair<CGFloat, CGFloat> {
@@ -34,6 +37,17 @@ struct NotchShape: Shape {
     }
 
     func path(in rect: CGRect) -> Path {
+        switch edge {
+        case .top:
+            return topEdgePath(in: rect)
+        case .left:
+            return leftEdgePath(in: rect)
+        case .right:
+            return rightEdgePath(in: rect)
+        }
+    }
+
+    private func topEdgePath(in rect: CGRect) -> Path {
         var path = Path()
 
         path.move(
@@ -115,6 +129,94 @@ struct NotchShape: Shape {
             )
         )
 
+        return path
+    }
+
+    private func leftEdgePath(in rect: CGRect) -> Path {
+        // Clamp radii so the path never self-intersects on compact closed sizes
+        let outer = min(topCornerRadius, rect.height / 4, rect.width / 2)
+        let inner = min(
+            bottomCornerRadius,
+            max(0, (rect.height - 2 * outer) / 2),
+            max(0, rect.width - outer)
+        )
+
+        var path = Path()
+
+        // Flat edge flush against the left screen boundary
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+
+        path.addQuadCurve(
+            to: CGPoint(x: rect.minX + outer, y: rect.minY + outer),
+            control: CGPoint(x: rect.minX, y: rect.minY + outer)
+        )
+
+        path.addLine(to: CGPoint(x: rect.maxX - inner, y: rect.minY + outer))
+
+        path.addQuadCurve(
+            to: CGPoint(x: rect.maxX, y: rect.minY + outer + inner),
+            control: CGPoint(x: rect.maxX, y: rect.minY + outer)
+        )
+
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - outer - inner))
+
+        path.addQuadCurve(
+            to: CGPoint(x: rect.maxX - inner, y: rect.maxY - outer),
+            control: CGPoint(x: rect.maxX, y: rect.maxY - outer)
+        )
+
+        path.addLine(to: CGPoint(x: rect.minX + outer, y: rect.maxY - outer))
+
+        path.addQuadCurve(
+            to: CGPoint(x: rect.minX, y: rect.maxY),
+            control: CGPoint(x: rect.minX, y: rect.maxY - outer)
+        )
+
+        path.closeSubpath()
+        return path
+    }
+
+    private func rightEdgePath(in rect: CGRect) -> Path {
+        // Clamp radii so the path never self-intersects on compact closed sizes
+        let outer = min(topCornerRadius, rect.height / 4, rect.width / 2)
+        let inner = min(
+            bottomCornerRadius,
+            max(0, (rect.height - 2 * outer) / 2),
+            max(0, rect.width - outer)
+        )
+
+        var path = Path()
+
+        // Flat edge flush against the right screen boundary
+        path.move(to: CGPoint(x: rect.maxX, y: rect.minY))
+
+        path.addQuadCurve(
+            to: CGPoint(x: rect.maxX - outer, y: rect.minY + outer),
+            control: CGPoint(x: rect.maxX, y: rect.minY + outer)
+        )
+
+        path.addLine(to: CGPoint(x: rect.minX + inner, y: rect.minY + outer))
+
+        path.addQuadCurve(
+            to: CGPoint(x: rect.minX, y: rect.minY + outer + inner),
+            control: CGPoint(x: rect.minX, y: rect.minY + outer)
+        )
+
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - outer - inner))
+
+        path.addQuadCurve(
+            to: CGPoint(x: rect.minX + inner, y: rect.maxY - outer),
+            control: CGPoint(x: rect.minX, y: rect.maxY - outer)
+        )
+
+        path.addLine(to: CGPoint(x: rect.maxX - outer, y: rect.maxY - outer))
+
+        path.addQuadCurve(
+            to: CGPoint(x: rect.maxX, y: rect.maxY),
+            control: CGPoint(x: rect.maxX, y: rect.maxY - outer)
+        )
+
+        path.closeSubpath()
         return path
     }
 }

@@ -31,8 +31,48 @@ extension SkyLightOperator {
     }
 }
 
-class BoringNotchSkyLightWindow: NSPanel {
+class BoringNotchSkyLightWindow: NSPanel, NotchDraggableWindow {
     private var isSkyLightEnabled: Bool = false
+    private let dragController = NotchWindowDragController()
+
+    var onWindowDragBegan: ((NSPanel, CGPoint) -> Void)? {
+        get { dragController.onWindowDragBegan }
+        set { dragController.onWindowDragBegan = newValue }
+    }
+
+    var onWindowDragMoved: ((NSPanel, CGPoint) -> Void)? {
+        get { dragController.onWindowDragMoved }
+        set { dragController.onWindowDragMoved = newValue }
+    }
+
+    var onWindowDragEnded: ((NSPanel, CGPoint) -> Void)? {
+        get { dragController.onWindowDragEnded }
+        set { dragController.onWindowDragEnded = newValue }
+    }
+
+    var onSidePointerDown: (() -> Void)? {
+        get { dragController.onSidePointerDown }
+        set { dragController.onSidePointerDown = newValue }
+    }
+
+    var onSidePointerUpWithoutDrag: (() -> Void)? {
+        get { dragController.onSidePointerUpWithoutDrag }
+        set { dragController.onSidePointerUpWithoutDrag = newValue }
+    }
+
+    var onSideClick: (() -> Void)? {
+        get { dragController.onSideClick }
+        set { dragController.onSideClick = newValue }
+    }
+
+    var shouldDirectDragAtPoint: ((NSPoint, NSPanel) -> Bool)? {
+        get { dragController.shouldDirectDragAtPoint }
+        set { dragController.shouldDirectDragAtPoint = newValue }
+    }
+
+    func performWindowDrag(with event: NSEvent) {
+        dragController.performWindowDrag(with: event, on: self)
+    }
     
     override init(
         contentRect: NSRect,
@@ -58,6 +98,7 @@ class BoringNotchSkyLightWindow: NSPanel {
         titlebarAppearsTransparent = true
         backgroundColor = .clear
         isMovable = false
+        isMovableByWindowBackground = false
         level = .mainMenu + 3
         hasShadow = false
         isReleasedWhenClosed = false
@@ -74,6 +115,13 @@ class BoringNotchSkyLightWindow: NSPanel {
         
         // Apply initial sharing type setting
         updateSharingType()
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        if dragController.handleDragEventIfNeeded(event, on: self) {
+            return
+        }
+        super.sendEvent(event)
     }
     
     private func setupObservers() {
