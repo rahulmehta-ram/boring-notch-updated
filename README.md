@@ -22,6 +22,15 @@
 
 ---
 
+## Screenshots
+
+| | |
+| :---: | :---: |
+| <img src="https://github.com/user-attachments/assets/25d38518-a17e-4610-8b23-9d24b9a49bd0" alt="Boring Notch Screenshot 1" width="420" /> | <img src="https://github.com/user-attachments/assets/06ff0502-8870-426b-8aa1-585443e90c87" alt="Boring Notch Screenshot 2" width="420" /> |
+| <img src="https://github.com/user-attachments/assets/ca5a7d24-a8b7-4360-9da2-add950a3a4de" alt="Boring Notch Screenshot 3" width="420" /> | <img src="https://github.com/user-attachments/assets/91dc23ca-f6e8-4768-a57b-44310f88e23b" alt="Boring Notch Screenshot 4" width="420" /> |
+
+---
+
 ## What's New in This Fork
 
 - **Draggable Edge Snapping (Top / Left / Right)** — Press and drag any non-interactive area (over `4 pt`), use **Option-drag** anywhere, or drag the handle to move the notch to the **top**, **left**, or **right** edge (never the bottom). Position and edge are persisted across launches.
