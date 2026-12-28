@@ -19,6 +19,9 @@ final class LiquidDragOverlayWindow: NSPanel {
         )
 
         isFloatingPanel = true
+        hidesOnDeactivate = false
+        canHide = false
+        worksWhenModal = true
         isOpaque = false
         backgroundColor = .clear
         hasShadow = false
@@ -26,7 +29,7 @@ final class LiquidDragOverlayWindow: NSPanel {
         isMovable = false
         isMovableByWindowBackground = false
         isReleasedWhenClosed = false
-        level = .mainMenu + 3
+        level = .mainMenu + 4
         appearance = NSAppearance(named: .darkAqua)
 
         collectionBehavior = [
@@ -49,6 +52,7 @@ final class LiquidDragOverlayController {
     private weak var hiddenDockedWindow: NSWindow?
     private var tickTimer: Timer?
     private var lastTickTime: CFTimeInterval = 0
+    private var lastDragEventTime: CFTimeInterval = 0
     private var phaseElapsed: Double = 0
     private var currentCursorScreenPoint: CGPoint = .zero
     private var currentEdge: NotchDockEdge = .top
@@ -130,6 +134,7 @@ final class LiquidDragOverlayController {
         self.isActiveDrag = true
         self.phaseElapsed = 0
         self.lastTickTime = CACurrentMediaTime()
+        self.lastDragEventTime = self.lastTickTime
 
         model.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         model.hasActiveMusic = hasActiveMusic
@@ -156,12 +161,19 @@ final class LiquidDragOverlayController {
         model.topMagnetArmed = initialTopDistance > LiquidDragConfig.topArmDistance
         model.phase = .grabbing
 
-        // Flicker-free handoff: show overlay FIRST, then hide docked window.
+        // Flicker-free handoff: configure, lay out, and render overlay ABOVE docked window FIRST,
+        // then hide the docked window so there is never an invisible frame.
         let overlay = ensureOverlayWindow(for: screen)
         overlay.setFrame(screen.frame, display: true)
+        overlay.sharingType = dockedWindow.sharingType
+        overlay.level = NSWindow.Level(rawValue: dockedWindow.level.rawValue + 1)
         overlay.alphaValue = 1
+        overlay.order(.above, relativeTo: dockedWindow.windowNumber)
         overlay.orderFrontRegardless()
-        overlay.displayIfNeeded()
+        overlay.contentView?.needsLayout = true
+        overlay.contentView?.layoutSubtreeIfNeeded()
+        overlay.display()
+        CATransaction.flush()
 
         dockedWindow.alphaValue = 0
 
@@ -170,6 +182,7 @@ final class LiquidDragOverlayController {
 
     func updateDrag(cursor: CGPoint) {
         guard isActiveDrag, !model.phase.isReleasing else { return }
+        lastDragEventTime = CACurrentMediaTime()
         currentCursorScreenPoint = cursor
 
         if let newScreen = screenContaining(point: cursor),
@@ -391,7 +404,7 @@ final class LiquidDragOverlayController {
         lastTickTime = CACurrentMediaTime()
 
         let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
-            Task { @MainActor in
+            MainActor.assumeIsolated {
                 self?.tick()
             }
         }
@@ -411,7 +424,8 @@ final class LiquidDragOverlayController {
         phaseElapsed += dt
 
         // Safety: if a lost mouse-up occurred during an active drag, restore gracefully.
-        if isActiveDrag && (NSEvent.pressedMouseButtons & 1) == 0 {
+        // Allow brief gaps for trackpad Three-Finger Drag where pressedMouseButtons may report 0.
+        if isActiveDrag && (NSEvent.pressedMouseButtons & 1) == 0 && (now - lastDragEventTime) > 0.35 {
             forceCancelAndRestore()
             return
         }
@@ -542,7 +556,9 @@ final class LiquidDragOverlayController {
         }
 
         let window = LiquidDragOverlayWindow(frame: screen.frame)
-        window.contentView = NSHostingView(rootView: LiquidDragOverlayView(model: model))
+        let hostingView = NSHostingView(rootView: LiquidDragOverlayView(model: model))
+        hostingView.sizingOptions = []
+        window.contentView = hostingView
         overlayWindow = window
         return window
     }
